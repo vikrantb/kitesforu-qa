@@ -2,6 +2,25 @@
 
 Per Tenet 7 (cost transparency): every change affecting per-unit cost is documented here.
 
+## 2026-11-28 — the verification job makes every format the prompt eval set needs (a course of N episodes, a corporate class, an interview-prep course, a cheat sheet; every run ACK-gated; $0 change on every run it made before)
+
+**Files:** `scripts/create_verification_job.sh`, `scripts/verification_job.py`, `scripts/verification_flows.py`,
+`tests/test_the_verification_job_makes_every_eval_format.py` (new), `tests/test_verification_flows.py`, this entry.
+
+**What each new run buys** (estimates printed by the script's own dry runs, priced from kitesforu-workers origin/main
+`1e53bb7`; not measured on these runs). `--course --episodes N` buys N episodes where the smallest course bought 2:
+the eval set's 6 x 10 min is ~$0.23-20.51, each episode priced at low and at medium as before. `--class --corporate`
+is the same three lessons, five LLM calls and unpriced cover as a K-12 class (~$0.55-6.68 at 10 min), with
+`audience_type` corporate. `--interview-prep` is one `POST /v1/interview-prep`: a course of 3 episodes at medium (the
+door stores no tier), ~$0.49-6.50 at 10 min priced as a course's curriculum call and episodes; the resume and job
+description in its prompts are not priced. `--writeup-format cheat_sheet` is the writeup run with a 700-word format,
+priced from the same booked writeups (~$0.008-0.14, cover and craft pass not priced). Every one of them needs the ACK.
+`--subject`, `--tone`, `--target-audience` and `--difficulty` change a field and buy nothing. With none of the new
+flags each run sends the bytes it sent before; a course given a podcast flag is refused by an allowlist now, so
+`--course --motion-clips 0`, accepted before and inert, is refused.
+
+**Pricing-page implication:** none. No product's per-unit cost moves; this records what the verification tool buys.
+
 ## 2026-11-22 — the acceptance gate holds a video to its ask and reads cut text, one-sided bands and faint end crops ($0)
 
 **Files:** `scripts/acceptance_gate.py`, `src/kitesforu_qa/edge_band.py`, `src/kitesforu_qa/faint_edge_cut.py`,

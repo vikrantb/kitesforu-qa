@@ -6,8 +6,8 @@
 This module owns the things the script used to do inline, in places that drifted apart:
 
 ``plan``              builds the request body, then computes the estimate and the ACK decision FROM IT;
-``course-plan``       the same for ``--course``: the smallest course ``POST /v1/courses`` accepts, priced and gated
-                      as the episodes the api will create for it;
+``course-plan``       the same for ``--course``: the smallest course ``POST /v1/courses`` accepts, or ``--episodes``
+                      of them, priced and gated as the episodes the api will create for it;
 ``check-stored``      compares what the api stored with what was requested;
 ``status-fields``     reads one ``/status`` body through the package's ONE readiness rule
                       (:mod:`kitesforu_qa.visual_readiness`) for the wait loop;
@@ -101,6 +101,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import sys
 import time
 import warnings
@@ -549,6 +550,24 @@ def estimate(body: Dict[str, Any], *, clips: Optional[ClipQuote] = None,
 #: 2.85.0, the version the api locks). The workers initiator would take 1 (``limits.COURSE_MODULES_MIN``), but the
 #: api answers 1 with a 422 before it writes anything.
 COURSE_EPISODES = 2
+#: The most it accepts (``Field(le=20)``). ``--episodes`` takes a count in between, so a course has an episode 4.
+COURSE_EPISODES_MAX = 20
+
+#: ``CreateCourseRequest``'s own vocabularies for the two settings ``--tone`` and ``--difficulty`` set, and the cap on
+#: ``target_audience``. The body carries each only when its flag is given, so the default course is the bytes it was.
+COURSE_TONES = ("professional", "casual", "academic", "conversational")
+COURSE_DIFFICULTIES = ("beginner", "intermediate", "advanced")
+COURSE_TARGET_AUDIENCE_MAX_CHARS = 200
+
+
+def count_in_range(flag: str, value: str, low: int, high: int, *, door: str) -> int:
+    """``value`` as a whole number in ``[low, high]``, the bounds of the door's own field, or a refusal naming them."""
+    if not re.fullmatch(r"[0-9]+", value or ""):
+        raise ValueError(f"{flag} must be a whole number, got {value!r}")
+    count = int(value)
+    if not low <= count <= high:
+        raise ValueError(f"{flag} must be {low}-{high}, the bounds {door} accepts, got {count}")
+    return count
 
 #: The tier an episode runs at when its course doc stores none. The orchestrator creates each episode with
 #: ``course_state.get("quality_tier")`` (kitesforu-workers ``stages/course/orchestrator/worker.py``), and
@@ -586,12 +605,15 @@ def course_episode_tiers(asked: str) -> Tuple[str, ...]:
 _SYLLABUS_BAND = (0.0071, 0.0351, "syllabus ~$0.007-0.035 (one gpt-4o call: median and max of 130 recorded, 2026-10-28)")
 
 
-def build_course_body(*, topic: str, duration: str, tier: str, style: str, language: str) -> Dict[str, Any]:
-    """The ``POST /v1/courses`` body for the smallest course the api accepts. Every key is a declared
-    ``CreateCourseRequest`` field: that model drops an undeclared key without an error."""
-    return {
+def build_course_body(*, topic: str, duration: str, tier: str, style: str, language: str, episodes: str = "",
+                      tone: str = "", target_audience: str = "", difficulty: str = "") -> Dict[str, Any]:
+    """The ``POST /v1/courses`` body: the smallest course the api accepts, or ``episodes`` of them. Every key is a
+    declared ``CreateCourseRequest`` field: that model drops an undeclared key without an error. ``tone``,
+    ``target_audience`` and ``difficulty`` are sent only when given, after every key the smallest course sends."""
+    body: Dict[str, Any] = {
         "topic": topic,
-        "total_episodes": COURSE_EPISODES,
+        "total_episodes": (count_in_range("--episodes", episodes, COURSE_EPISODES, COURSE_EPISODES_MAX,
+                                          door="POST /v1/courses") if episodes else COURSE_EPISODES),
         "episode_duration_min": float(duration),
         "style": style,
         "language": language,
@@ -600,6 +622,20 @@ def build_course_body(*, topic: str, duration: str, tier: str, style: str, langu
         # `clarifying` with questions (routes/courses/crud.py generate_course_clarifier_questions), and nothing runs.
         "skip_clarifier": True,
     }
+    if tone:
+        if tone not in COURSE_TONES:
+            raise ValueError(f"--tone must be one of {', '.join(COURSE_TONES)}, got {tone!r}")
+        body["tone"] = tone
+    if target_audience:
+        if len(target_audience) > COURSE_TARGET_AUDIENCE_MAX_CHARS:
+            raise ValueError(f"--target-audience holds at most {COURSE_TARGET_AUDIENCE_MAX_CHARS} characters, got "
+                             f"{len(target_audience)}")
+        body["target_audience"] = target_audience
+    if difficulty:
+        if difficulty not in COURSE_DIFFICULTIES:
+            raise ValueError(f"--difficulty must be one of {', '.join(COURSE_DIFFICULTIES)}, got {difficulty!r}")
+        body["difficulty_level"] = difficulty
+    return body
 
 
 def course_episode_body(course: Dict[str, Any], tier: str) -> Dict[str, Any]:
@@ -985,7 +1021,9 @@ def _course_plan(args: argparse.Namespace) -> Dict[str, Any]:
     """:func:`_plan` for ``--course``, in the same shape. The ACK decision is :func:`ack_decision` of ONE EPISODE,
     because a course orders episode jobs, and each is gated as the job the api will create for it."""
     payload = json.dumps(build_course_body(topic=args.topic, duration=args.duration, tier=args.tier,
-                                           style=args.style, language=args.language))
+                                           style=args.style, language=args.language, episodes=args.episodes,
+                                           tone=args.tone, target_audience=args.target_audience,
+                                           difficulty=args.difficulty))
     sent = json.loads(payload)   # as in _plan: the estimate and the ACK decision read the bytes curl sends
     course_episode_tiers(sent["quality_tier"])   # the tier rule first: a premium ask is refused for what it is
     image_quote = episode_stills_quote(args.workers_src)
@@ -1057,6 +1095,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                                             "JSON object")
     for name in ("--topic", "--duration", "--tier", "--style", "--language"):
         cp.add_argument(name, required=True)
+    for name in ("--episodes", "--tone", "--target-audience", "--difficulty"):
+        cp.add_argument(name, default="", help="empty: the smallest course's value, or the model's default")
     cp.add_argument("--workers-src", default="")
     cp.add_argument("--catalog-label", default="")
 

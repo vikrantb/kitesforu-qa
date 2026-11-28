@@ -19,6 +19,8 @@
 #   ./create_verification_job.sh --course --on-behalf-of user_…  # the smallest COURSE the api accepts (POST
 #     /v1/courses): 2 episodes x --duration. It takes --topic --duration --tier --style --language, the owner
 #     flags and --dry-run, and refuses every other flag, --wait included (read GET /v1/courses/<id>/status).
+#     --episodes N (2-20, the model's bounds) makes N episodes; --tone, --target-audience and --difficulty set the
+#     course settings of those names, each sent only when given (the eval set's course: --episodes 6 --duration 10).
 #     It takes --tier low or medium (the course door runs no episode above medium). Each episode is priced and
 #     gated at --tier AND at medium (the course door stores the asked tier from kitesforu-api #911 on, none
 #     before it), with the paid stills a real owner's episode may buy, so it needs the ACK. It refuses any owner
@@ -32,11 +34,22 @@
 #     stores no tier) and is priced as a course episode is, through the workers tree, and the syllabus and quiz LLM
 #     calls from their measurements and the code's caps; the cover's calls are NOT priced, so it needs the ACK. Like
 #     --course, it refuses any owner but a user_… id: the orchestrator creates each lesson on the owner's behalf.
+#     --subject S replaces the subject "General" (2-200 characters, as the class initiator and the api take it).
+#     --corporate makes a CORPORATE class instead (audience_type corporate, no grade level), and only it takes
+#     --category, --industry and --business-objective, each sent when given.
 #   ./create_verification_job.sh --writeup                    # the smallest WRITEUP (POST /v1/writeups, one format,
-#     linkedin_post), then POST /v1/writeups/<id>/generate. It takes --topic, the owner flags and --dry-run. It runs
-#     at medium, its research and generate calls are priced from the booked writeups, and the cover's calls are NOT,
-#     so it needs the ACK. --class refuses a --topic under 3 characters, and --writeup one under 3 once its spaces
-#     are stripped, as their first workers count them.
+#     linkedin_post), then POST /v1/writeups/<id>/generate. It takes --topic, --writeup-format (linkedin_post or
+#     cheat_sheet), the owner flags and --dry-run. It runs at medium, its research and generate calls are priced from
+#     the booked writeups, and the cover's calls are NOT, so it needs the ACK.
+#     --class refuses a --topic under 3 characters, and --writeup one under 3 once its spaces are stripped, as their
+#     first workers count them.
+#   ./create_verification_job.sh --interview-prep --on-behalf-of user_…  # the smallest INTERVIEW-PREP course (POST
+#     /v1/interview-prep: 3 episodes x --duration, the curriculum started by the api itself) from a SYNTHETIC resume
+#     and job description. --resume-file, --job-description-file and --target-role replace them, and --episodes N
+#     (3-15) sets the count. It takes --duration (at most 30), the owner flags and --dry-run, and no --topic (the door
+#     names the course from the role). Each episode runs at medium (the door stores no tier) and is priced as a
+#     course episode is; the resume and job description in its prompts are NOT priced, so it needs the ACK. Like
+#     --course, it refuses any owner but a user_… id.
 #   ./create_verification_job.sh --course-video-export <course_id> --on-behalf-of user_…  # POST
 #     /v1/courses/<course_id>/continuous-video with no body, as the course's owner: one video stitched from the
 #     lesson masters the course already rendered. Compute only and zero credits, but NOT priced (this script carries
@@ -47,8 +60,8 @@
 #     zipped as a SCORM package by the lms-export worker. Compute only, charged in credits, NOT priced (no Cloud Run
 #     rate here), so it needs the ACK. The api answers 400, nothing charged, unless the class is completed or partial.
 #     It takes the owner flags and --dry-run, and is read back on GET /v1/scorm/packages/<package_id>.
-#   Each of these four refuses --wait and every flag its request cannot carry, and after the POST reads back what
-#   the api STORED (GET <its read route>, printed as its status URL).
+#   Each of these five refuses --wait and every flag its request cannot carry, and after the POST reads back what
+#   the api STORED (GET <its read route>, printed as its status URL). Every run refuses a flag only another run takes.
 #
 # The estimate is computed FROM the body that is sent. A purchase (clips, stills, relimage bases,
 # character plates) is priced by the kitesforu-workers functions that select and price it, at origin/main
@@ -68,7 +81,8 @@
 #   THE JOB WAS CREATED (its id is printed): 0 ok · 4 --wait ran out (NOT a result) · 5 ended with
 #                        nothing to grade, or a course whose curriculum generation did not start, or a class or
 #                        writeup whose generation trigger the api refused (a $0 draft; nothing charged)
-#                        · 6 the api stored LESS than asked (a class, writeup or export: other than sent)
+#                        · 6 the api stored LESS than asked (a class, writeup, interview-prep course or export:
+#                        other than sent)
 #                        · 7 the stored request could not be read · 9 its status could not be read while waiting
 #   A signal BEFORE the POST exits 128+N, the shell's own convention: nothing was sent.
 #
@@ -179,11 +193,17 @@ PAID_STILLS="on"    # --paid-stills on|off: with --motion-clips, buy paid stills
                     # (off). How many, and why, is decided beside the body: verification_job.py.
 PAID_STILLS_GIVEN="false"  # set when --paid-stills is passed explicitly (validated below)
 # What the run creates: a podcast; --course, the smallest course (verification_job.py course-plan); --class, --writeup,
-# --course-video-export <course_id> or --scorm-export <class_id>, each the smallest request its door accepts
-# (verification_flows.py plan).
+# --interview-prep, --course-video-export <course_id> or --scorm-export <class_id>, each the smallest request its door
+# accepts (verification_flows.py plan).
 MODE="podcast"
 MODE_FLAG=""        # the flag that chose MODE, for the messages that name it
 TARGET_ID=""        # the course or class an export acts on
+# The settings the prompt eval set's rows need beyond each run's smallest request. Empty or false means that smallest
+# request's value; each run that carries one reads it, and every other run refuses it (the allowlists below).
+EPISODES=""; TONE=""; TARGET_AUDIENCE=""; DIFFICULTY=""          # --course (--episodes also --interview-prep)
+SUBJECT=""; CORPORATE="false"; CATEGORY=""; INDUSTRY=""; BUSINESS_OBJECTIVE=""   # --class
+WRITEUP_FORMAT=""                                                # --writeup
+TARGET_ROLE=""; RESUME_FILE=""; JOB_DESCRIPTION_FILE=""          # --interview-prep
 GIVEN=()            # every --flag passed, so a mode can refuse the ones its request cannot carry
 set_mode() {        # set_mode <mode> <its flag>
   if [[ "$MODE" != "podcast" && "$MODE" != "$1" ]]; then
@@ -244,6 +264,20 @@ while [[ $# -gt 0 ]]; do
     --course)   set_mode course --course; shift ;;
     --class)    set_mode class --class; shift ;;
     --writeup)  set_mode writeup --writeup; shift ;;
+    --interview-prep) set_mode interview-prep --interview-prep; shift ;;
+    --episodes) require_value "$@"; EPISODES="$2"; shift 2 ;;
+    --tone)     require_value "$@"; TONE="$2"; shift 2 ;;
+    --target-audience) require_value "$@"; TARGET_AUDIENCE="$2"; shift 2 ;;
+    --difficulty) require_value "$@"; DIFFICULTY="$2"; shift 2 ;;
+    --subject)  require_value "$@"; SUBJECT="$2"; shift 2 ;;
+    --corporate) CORPORATE="true"; shift ;;
+    --category) require_value "$@"; CATEGORY="$2"; shift 2 ;;
+    --industry) require_value "$@"; INDUSTRY="$2"; shift 2 ;;
+    --business-objective) require_value "$@"; BUSINESS_OBJECTIVE="$2"; shift 2 ;;
+    --writeup-format) require_value "$@"; WRITEUP_FORMAT="$2"; shift 2 ;;
+    --target-role) require_value "$@"; TARGET_ROLE="$2"; shift 2 ;;
+    --resume-file) require_value "$@"; RESUME_FILE="$2"; shift 2 ;;
+    --job-description-file) require_value "$@"; JOB_DESCRIPTION_FILE="$2"; shift 2 ;;
     # The id is the next word unless that word is a flag: `--course-video-export --dry-run` must never read
     # --dry-run as the id and send the POST the dry run was meant to rehearse. A missing id is refused at the plan.
     --course-video-export|--scorm-export)
@@ -264,82 +298,75 @@ while [[ $# -gt 0 ]]; do
     *) echo "unknown arg: $1" >&2; exit 1 ;;
   esac
 done
-# A class, writeup or export is one of verification_flows.py's flows; a podcast and a course are not.
+# A class, writeup, interview-prep course or export is one of verification_flows.py's flows; a podcast and a course
+# are not.
 FLOW=""
-case "$MODE" in class|writeup|video-export|scorm-export) FLOW="$MODE" ;; esac
+case "$MODE" in class|writeup|interview-prep|video-export|scorm-export) FLOW="$MODE" ;; esac
 
 # ---- Duration: a number of minutes, or nothing below means anything ------------------------
 # A non-numeric value used to reach the clip warning first ("for a 0s episode") and die later at the
 # payload build (qa #175 round-2 code critic). Refuse it here, once.
 [[ "$DURATION" =~ ^([0-9]+(\.[0-9]*)?|\.[0-9]+)$ ]] || { echo "--duration must be a number of minutes (e.g. 0.167, 2.0), got: '$DURATION'" >&2; exit 1; }
 
-# ---- --course takes only what a course request carries ------------------------------------------
-# Every other flag shapes a podcast body or polls a podcast's /status, so with --course it would do nothing:
-# refused here, before anything is planned or sent (the same rule as --paid-stills without clips below).
-if [[ "$MODE" == "course" ]]; then
-  _podcast_only=()
-  [[ "$WAIT" == "true" ]] && _podcast_only+=("--wait")
-  [[ "$VISUALS" == "true" ]] && _podcast_only+=("--visuals")
-  [[ "$VISUALS" == "auto" ]] && _podcast_only+=("--visuals-auto")
-  [[ "$MOTION_CLIPS" != "0" ]] && _podcast_only+=("--motion-clips")
-  [[ "$PAID_STILLS_GIVEN" == "true" ]] && _podcast_only+=("--paid-stills")
-  [[ "$SHORT" == "true" ]] && _podcast_only+=("--short")
-  [[ -n "$FORMAT" ]] && _podcast_only+=("--format")
-  [[ -n "$CONTENT_RATING" ]] && _podcast_only+=("--content-rating")
-  [[ -n "$SOURCE_WRITEUP" ]] && _podcast_only+=("--source-writeup")
-  if (( ${#_podcast_only[@]} > 0 )); then
-    echo "--course does not take ${_podcast_only[*]}: a course request carries only the topic, the episode duration," >&2
-    echo "the tier, the style, the language and the owner. Nothing was sent. To follow a course, read" >&2
-    echo "GET /v1/courses/<course_id>/status (the --wait loop reads a podcast's)." >&2
-    exit 1
-  fi
-  # The orchestrator creates each episode with SERVICE_API_KEY and X-On-Behalf-Of alone, so the api looks the owner's
-  # email up in Clerk (dependencies.get_current_user_full). The key's own identity and test_* ids have none there, and
-  # the creation gate (auth/access_gate.py) refuses an empty email while its `denied` list holds "*". Expected from
-  # the code and the current gate config; not observed on a live course.
-  if [[ "$ON_BEHALF_OF" != user_* ]]; then
-    echo "--course needs --on-behalf-of <user_…>: each episode is created on its owner's behalf, and the creation gate" >&2
-    echo "is expected to refuse an owner with no Clerk email, which the key's own identity and test_… ids are (from" >&2
-    echo "the code and the current gate config; not observed on a live course). Nothing was sent." >&2
-    exit 1
-  fi
-fi
-
-# ---- --class, --writeup and the two exports take only what their request carries -------------------------------
-# Each names the flags it takes, and any other flag passed would do nothing to its request: refused here, before
-# anything is planned or sent. --tier is one: neither the class nor the writeup door has a tier field (each runs at
-# medium), and an export sends no field of its own.
-_takes=""
+# ---- Every run takes only what its request carries ------------------------------------------------------------
+# Each run names the flags it takes, and any other flag passed would do nothing to its request: refused here, before
+# anything is planned or sent. --tier is one for the class, writeup and interview-prep doors (none has a tier field;
+# each runs at medium), and an export sends no field of its own. A podcast refuses the flags only another run takes,
+# and a course every podcast flag, --wait included: it shapes a podcast body or polls a podcast's /status.
 case "$MODE" in
+  podcast)      _takes="--topic --duration --tier --style --language --format --short --visuals --visuals-auto"
+                _takes+=" --content-rating --motion-clips --paid-stills --source-writeup --wait"
+                _carries="the podcast flags (--help names the run that takes each other flag)" ;;
+  course)       _takes="--course --topic --duration --tier --style --language"
+                _takes+=" --episodes --tone --target-audience --difficulty"
+                _carries="the topic, the episode count and duration, the tier, the style, the language, the tone,"
+                _carries+=" the target audience, the difficulty and the owner" ;;
   class)        _takes="--class --topic --duration --style --language"
-                _carries="the topic, the lesson duration, the style, the language and the owner" ;;
-  writeup)      _takes="--writeup --topic"
-                _carries="the topic and the owner" ;;
+                _takes+=" --subject --corporate --category --industry --business-objective"
+                _carries="the topic, the subject, the lesson duration, the style, the language, the corporate"
+                _carries+=" settings and the owner" ;;
+  writeup)      _takes="--writeup --topic --writeup-format"
+                _carries="the topic, the format and the owner" ;;
+  interview-prep) _takes="--interview-prep --duration --episodes --target-role --resume-file --job-description-file"
+                _carries="the resume, the job description, the role, the episode count and duration, and the owner" ;;
   video-export) _takes="--course-video-export"
                 _carries="the course id and the owner" ;;
   scorm-export) _takes="--scorm-export"
                 _carries="the class id and the owner" ;;
 esac
-if [[ -n "$_takes" ]]; then
-  _takes="$_takes --on-behalf-of --on-behalf-of-email --dry-run"
-  _cannot=()
-  for _f in ${GIVEN[@]+"${GIVEN[@]}"}; do
-    [[ " $_takes " == *" $_f "* ]] || _cannot+=("$_f")
-  done
-  if (( ${#_cannot[@]} > 0 )); then
-    echo "$MODE_FLAG does not take ${_cannot[*]}: its request carries only $_carries. Nothing was sent." >&2
-    [[ " ${_cannot[*]} " == *" --wait "* ]] \
-      && echo "To follow it, read the status URL it prints (the --wait loop reads a podcast's)." >&2
-    exit 1
-  fi
-fi
-# The class orchestrator creates each lesson as --course's creates each episode: SERVICE_API_KEY and X-On-Behalf-Of
-# alone, so the same owner rule holds, for the same reason (expected from the code; not observed on a live class).
-if [[ "$MODE" == "class" && "$ON_BEHALF_OF" != user_* ]]; then
-  echo "--class needs --on-behalf-of <user_…>: each lesson is created on its owner's behalf, and the creation gate is" >&2
-  echo "expected to refuse an owner with no Clerk email, which the key's own identity and test_… ids are (from the" >&2
-  echo "code and the current gate config; not observed on a live class). Nothing was sent." >&2
+_takes="$_takes --on-behalf-of --on-behalf-of-email --dry-run"
+_cannot=()
+for _f in ${GIVEN[@]+"${GIVEN[@]}"}; do
+  [[ " $_takes " == *" $_f "* ]] || _cannot+=("$_f")
+done
+if (( ${#_cannot[@]} > 0 )); then
+  echo "${MODE_FLAG:-a podcast} does not take ${_cannot[*]}: its request carries only $_carries. Nothing was sent." >&2
+  [[ " ${_cannot[*]} " == *" --wait "* ]] \
+    && echo "To follow it, read the status URL it prints (the --wait loop reads a podcast's)." >&2
   exit 1
+fi
+
+# ---- A course, a class and an interview-prep course need a real owner ------------------------------------------
+# The orchestrator creates each episode with SERVICE_API_KEY and X-On-Behalf-Of alone, so the api looks the owner's
+# email up in Clerk (dependencies.get_current_user_full). The key's own identity and test_* ids have none there, and
+# the creation gate (auth/access_gate.py) refuses an empty email while its `denied` list holds "*". The class
+# orchestrator creates each lesson the same way, and the interview-prep door is itself behind that gate. Expected from
+# the code and the current gate config; not observed on a live course, class or interview-prep course.
+if [[ "$ON_BEHALF_OF" != user_* ]]; then
+  case "$MODE" in
+    course)
+      echo "--course needs --on-behalf-of <user_…>: each episode is created on its owner's behalf, and the creation gate" >&2
+      echo "is expected to refuse an owner with no Clerk email, which the key's own identity and test_… ids are (from" >&2
+      echo "the code and the current gate config; not observed on a live course). Nothing was sent." >&2
+      exit 1 ;;
+    class|interview-prep)
+      _each="lesson"; _what="class"
+      [[ "$MODE" == "interview-prep" ]] && { _each="episode"; _what="interview-prep course"; }
+      echo "$MODE_FLAG needs --on-behalf-of <user_…>: each $_each is created on its owner's behalf, and the creation gate is" >&2
+      echo "expected to refuse an owner with no Clerk email, which the key's own identity and test_… ids are (from the" >&2
+      echo "code and the current gate config; not observed on a live $_what). Nothing was sent." >&2
+      exit 1 ;;
+  esac
 fi
 
 # ---- Motion clips: validate, and never let the $0 default opt the job OUT of visuals --------
@@ -368,9 +395,9 @@ if [[ "$PAID_STILLS_GIVEN" == "true" && "$MOTION_CLIPS" == "0" ]]; then
 fi
 
 # ---- The producer: a temporary tree of kitesforu-workers origin/main, under the workers interpreter ---
-# Read when the job buys clips (and the stills that ride with them), to price them; for every --course and --class,
-# whose episodes and lessons may buy paid stills; and before a --wait for a video, to read the producer's
-# by-design no-video reasons. WORKERS_SRC=<tree>/src overrides it, and the tree's ../config/model_catalog.csv is the
+# Read when the job buys clips (and the stills that ride with them), to price them; for every --course, --class and
+# --interview-prep, whose episodes and lessons may buy paid stills; and before a --wait for a video, to read the
+# producer's by-design no-video reasons. WORKERS_SRC=<tree>/src overrides it, and the tree's ../config/model_catalog.csv is the
 # catalog. A podcast that buys nothing priced and waits for no video needs no tree, so the T3 default path reads no
 # repo and runs no git.
 WORKERS_SRC_FOR_PLAN=""
@@ -406,7 +433,7 @@ if [[ "$MOTION_CLIPS" != "0" ]]; then
   ensure_workers_tree "price the clips this job buys" \
     || { echo "Refusing the purchase: it cannot be priced. Nothing was sent." >&2; exit 1; }
   PLAN_PY="$WORKERS_PY"
-elif [[ "$MODE" == "course" || "$MODE" == "class" ]]; then
+elif [[ "$MODE" == "course" || "$MODE" == "class" || "$MODE" == "interview-prep" ]]; then
   ensure_workers_tree "price the paid stills each episode may buy" \
     || { echo "Refusing the $MODE: it cannot be priced. Nothing was sent." >&2; exit 1; }
   PLAN_PY="$WORKERS_PY"
@@ -421,11 +448,15 @@ fi
 if [[ "$MODE" == "course" ]]; then
   PLAN=$("$PLAN_PY" "$HERE/verification_job.py" course-plan \
     "--topic=$TOPIC" "--duration=$DURATION" "--tier=$TIER" "--style=$STYLE" "--language=$LANGUAGE" \
+    "--episodes=$EPISODES" "--tone=$TONE" "--target-audience=$TARGET_AUDIENCE" "--difficulty=$DIFFICULTY" \
     "--workers-src=$WORKERS_SRC_FOR_PLAN" "--catalog-label=$CATALOG_LABEL") \
     || { echo "Refusing: the course request could not be built and priced (reason above). Nothing was sent." >&2; exit 1; }
 elif [[ -n "$FLOW" ]]; then
   PLAN=$("$PLAN_PY" "$HERE/verification_flows.py" plan "--flow=$FLOW" \
     "--topic=$TOPIC" "--duration=$DURATION" "--style=$STYLE" "--language=$LANGUAGE" "--target-id=$TARGET_ID" \
+    "--subject=$SUBJECT" "--corporate=$CORPORATE" "--category=$CATEGORY" "--industry=$INDUSTRY" \
+    "--business-objective=$BUSINESS_OBJECTIVE" "--writeup-format=$WRITEUP_FORMAT" "--episodes=$EPISODES" \
+    "--target-role=$TARGET_ROLE" "--resume-file=$RESUME_FILE" "--job-description-file=$JOB_DESCRIPTION_FILE" \
     "--workers-src=$WORKERS_SRC_FOR_PLAN" "--catalog-label=$CATALOG_LABEL") \
     || { echo "Refusing: the $MODE_FLAG request could not be built and priced (reason above). Nothing was sent." >&2; exit 1; }
 else
@@ -621,7 +652,9 @@ if [[ -z "$JOB_ID" ]]; then
     # The course door's 4xx are of the same kind: auth (401), the creation gate (403) and request validation (422)
     # all run before create_course_endpoint, which answers every error of its own with a 500 (routes/courses/crud.py).
     # So are the class and writeup doors' (auth, validation and the rate limit before the handler, which answers its
-    # own errors with a 500: routes/classes/crud.py, routes/writeups/crud.py), the video export's 404 and 409, raised
+    # own errors with a 500: routes/classes/crud.py, routes/writeups/crud.py), the interview-prep door's (auth, the
+    # creation gate's 403 and validation, before a handler that answers its own errors with a 500:
+    # routes/interview_prep/crud.py), the video export's 404 and 409, raised
     # before its dispatch transaction writes anything (services/exports/continuous_video.py), and the SCORM export's
     # 400, 402, 403 and 404, all raised before its charge and its package record (routes/scorm/packages.py).
     POST_STATE="rejected"
@@ -696,10 +729,10 @@ print("yes" if sys.argv[1] in message.lower() else "no")' "$STARTED" 2>/dev/null
   fi
 fi
 
-# ---- A class, writeup or export: read back what the api STORED --------------------------------------------------
+# ---- A flow: read back what the api STORED -----------------------------------------------------------------------
 # The same three reads as a T4's, on the flow's own read route (the status URL printed above), compared with the body
 # sent by verification_flows.py check-stored: 6 = it stored other than was sent, 7 = it could not be read. In both the
-# class, writeup or export WAS created.
+# class, writeup, interview-prep course or export WAS created.
 if [[ -n "$FLOW" ]]; then
   _readback="unread"
   DIFFERS=""
@@ -733,7 +766,7 @@ fi
 # will never render. `GET /status` echoes the stored request (`inputs`, `quality_tier`).
 # 6 = stored less than asked; 7 = could not read it. In both the job WAS created.
 # A course has nothing here to read back: /v1/podcasts/<id>/status does not serve a course, and the estimate above
-# prices every tier its episodes can run at. A class, writeup or export was read back on its own route above.
+# prices every tier its episodes can run at. Every flow was read back on its own route above.
 if [[ "$NEEDS_ACK" == "true" && "$MODE" == "podcast" ]]; then
   _readback="unread"
   SHORTFALL=""

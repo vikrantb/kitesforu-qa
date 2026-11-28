@@ -101,6 +101,9 @@ EXPECTED_CLASS_BODY = (
     '"generation_mode": "autopilot", "audience_type": "k12"}'
 )
 EXPECTED_WRITEUP_BODY = '{"topic": "pipeline verification", "formats_requested": ["linkedin_post"]}'
+EXPECTED_INTERVIEW_PREP_BODY = json.dumps({
+    "candidate_text": verification_flows.DEFAULT_RESUME, "target_text": verification_flows.DEFAULT_JOB_DESCRIPTION,
+    "target_role": verification_flows.DEFAULT_TARGET_ROLE, "total_episodes": 3, "episode_duration_min": 0.167})
 
 #: The replies of the api's own routes, in their shapes and with their messages (kitesforu-api routes/classes/crud.py
 #: and generation.py, routes/writeups/crud.py and generation.py, routes/courses/export.py).
@@ -114,6 +117,19 @@ WRITEUP_STARTED = json.dumps({"writeup_id": "wrt_test_1", "status": "researching
                               "message": "Writeup generation started"})
 EXPORT_ACCEPTED = json.dumps({"status": "pending", "export_id": "course_export_1",
                               "source_fingerprint": "0123456789abcdef", "included_count": 2, "skipped": []})
+#: kitesforu-api routes/interview_prep/crud.py's CreateInterviewPrepResponse, with the message it always sends.
+INTERVIEW_PREP_CREATED = json.dumps({"course_id": "course_prep_1",
+                                     "message": "Interview prep course created. Curriculum generation started."})
+
+
+def interview_prep_stored(topic: Optional[str] = None, **settings) -> str:
+    """``GET /v1/courses/<id>``: the Course model dump, its settings as the body set them unless overridden, and the
+    topic the door builds from the role."""
+    sent = json.loads(EXPECTED_INTERVIEW_PREP_BODY)
+    base = {k: sent[k] for k in verification_flows._INTERVIEW_PREP_SETTINGS}
+    return json.dumps({"course_id": "course_prep_1", "status": "draft",
+                       "topic": topic if topic is not None else f"Interview Prep: {sent['target_role']} at Target Company",
+                       "settings": {**base, "style": "Interview", "language": "en-US", **settings}})
 
 
 def class_stored(status: str = "syllabus_generation", fields: Optional[Dict[str, Any]] = None, **settings) -> str:
@@ -157,6 +173,11 @@ FLOWS: Dict[str, dict] = {
                 "stored": writeup_stored, "id_line": "writeup_id=wrt_test_1",
                 "create": f"{DEAD}/v1/writeups", "trigger": f"{DEAD}/v1/writeups/wrt_test_1/generate",
                 "status": f"{DEAD}/v1/writeups/wrt_test_1"},
+    "interview-prep": {"args": ("--interview-prep", *OWNER), "noun": "interview-prep course",
+                       "env": {"STUB_POST_RESPONSE": INTERVIEW_PREP_CREATED},
+                       "stored": interview_prep_stored, "id_line": "course_id=course_prep_1",
+                       "create": f"{DEAD}/v1/interview-prep", "trigger": None,
+                       "status": f"{DEAD}/v1/courses/course_prep_1"},
     "video-export": {"args": ("--course-video-export", COURSE_ID), "noun": "video export",
                      "env": {"STUB_POST_RESPONSE": EXPORT_ACCEPTED, "STUB_POST_HTTP": "202"},
                      "stored": export_stored, "id_line": "export_id=course_export_1",
@@ -169,12 +190,15 @@ FLOWS: Dict[str, dict] = {
                      "status": f"{DEAD}/v1/scorm/packages/pkg_test_1"},
 }
 TRIGGERED = ("class", "writeup")
+#: The flows whose episodes or lessons may buy paid stills, so they are priced through the workers tree.
+PRICED_THROUGH_WORKERS = ("class", "interview-prep")
 
 
 def env_for(flow: str, workers_src: Optional[str], **extra: str) -> Dict[str, str]:
-    """A class prices its lessons through the workers tree; a writeup and an export read no repo, and prove it."""
-    if flow == "class":
-        assert workers_src, "a class is priced through the workers tree"
+    """A class and an interview-prep course price their episodes through the workers tree; a writeup and an export
+    read no repo, and prove it."""
+    if flow in PRICED_THROUGH_WORKERS:
+        assert workers_src, f"a {flow} is priced through the workers tree"
         tree = {"WORKERS_SRC": workers_src}
     else:
         tree = {"KFU_WORKERS_REPO": "/nonexistent"}
@@ -183,8 +207,8 @@ def env_for(flow: str, workers_src: Optional[str], **extra: str) -> Dict[str, st
 
 @pytest.fixture
 def flow_src(request):
-    """The workers tree only the class needs: the other flows run without one."""
-    return request.getfixturevalue("workers_src") if request.param == "class" else None
+    """The workers tree only the flows priced through it need: the other flows run without one."""
+    return request.getfixturevalue("workers_src") if request.param in PRICED_THROUGH_WORKERS else None
 
 
 def run_flow(harness: Harness, flow: str, src: Optional[str], *extra: str, stored: Optional[List[str]] = None,
@@ -600,11 +624,14 @@ def test_an_id_that_is_not_one_path_segment_is_refused(flow, target_id):
 VALUE_FLAGS = {
     "podcast": ((), ("--topic", "--duration", "--tier", "--style", "--language", "--format", "--content-rating",
                      "--motion-clips", "--paid-stills", "--source-writeup", "--on-behalf-of", "--on-behalf-of-email")),
-    "course": (("--course", *OWNER), ("--topic", "--duration", "--tier", "--style", "--language", "--on-behalf-of",
-                                      "--on-behalf-of-email")),
-    "class": (FLOWS["class"]["args"], ("--topic", "--duration", "--style", "--language", "--on-behalf-of",
-                                       "--on-behalf-of-email")),
-    "writeup": (FLOWS["writeup"]["args"], ("--topic", "--on-behalf-of", "--on-behalf-of-email")),
+    "course": (("--course", *OWNER), ("--topic", "--duration", "--tier", "--style", "--language", "--episodes", "--tone",
+                                      "--target-audience", "--difficulty", "--on-behalf-of", "--on-behalf-of-email")),
+    "class": (FLOWS["class"]["args"], ("--topic", "--duration", "--style", "--language", "--subject", "--category",
+                                       "--industry", "--business-objective", "--on-behalf-of", "--on-behalf-of-email")),
+    "writeup": (FLOWS["writeup"]["args"], ("--topic", "--writeup-format", "--on-behalf-of", "--on-behalf-of-email")),
+    "interview-prep": (FLOWS["interview-prep"]["args"], ("--duration", "--episodes", "--target-role", "--resume-file",
+                                                         "--job-description-file", "--on-behalf-of",
+                                                         "--on-behalf-of-email")),
     "video-export": (FLOWS["video-export"]["args"], ("--on-behalf-of", "--on-behalf-of-email")),
     "scorm-export": (FLOWS["scorm-export"]["args"], ("--on-behalf-of", "--on-behalf-of-email")),
 }
@@ -645,38 +672,80 @@ def test_every_flag_that_takes_a_value_is_guarded():
     assert {"--topic", "--dry-run", "--course-video-export|--scorm-export"} <= set(arms), sorted(arms)
     takes_value = {flag for flag, body in arms.items() if "shift 2" in body and "|" not in flag}
     guarded = {flag for flag, body in arms.items() if body.startswith('require_value "$@";')}
-    assert takes_value == guarded == set(VALUE_FLAGS["podcast"][1]), (sorted(takes_value), sorted(guarded))
+    pinned = {flag for _, flags in VALUE_FLAGS.values() for flag in flags}
+    assert takes_value == guarded == pinned, (sorted(takes_value), sorted(guarded), sorted(pinned))
 
 
-#: Per flow, each value flag it takes: a value that is not its default, and the body key that carries it.
+#: Per flow, each flag it takes: a value that is not its default (None for a flag that takes none, and "@<name>" for
+#: a file the test writes, holding the wanted text), and the body key that carries it.
 FLAG_IN_BODY = {
     "class": {"--topic": ("binary search trees", "topic", "binary search trees"),
               "--duration": ("1.0", "lesson_duration_min", 1.0),
               "--style": ("Interview", "style", "Interview"),
-              "--language": ("fr-FR", "language", "fr-FR")},
-    "writeup": {"--topic": ("binary search trees", "topic", "binary search trees")},
+              "--language": ("fr-FR", "language", "fr-FR"),
+              "--subject": ("Science", "subject", "Science"),
+              "--corporate": (None, "audience_type", "corporate"),
+              "--category": ("Safety", "category", "Safety"),
+              "--industry": ("Retail", "industry", "Retail"),
+              "--business-objective": ("Fewer incidents", "business_objective", "Fewer incidents")},
+    "writeup": {"--topic": ("binary search trees", "topic", "binary search trees"),
+                "--writeup-format": ("cheat_sheet", "formats_requested", ["cheat_sheet"])},
+    "interview-prep": {"--duration": ("1.0", "episode_duration_min", 1.0),
+                       "--episodes": ("4", "total_episodes", 4),
+                       "--target-role": ("Junior analyst", "target_role", "Junior analyst"),
+                       "--resume-file": ("@resume.txt", "candidate_text", "SYNTHETIC RESUME, a test's own."),
+                       "--job-description-file": ("@jd.txt", "target_text", "SYNTHETIC JOB, a test's own.")},
 }
 
 
-@pytest.mark.parametrize("flow_src,flow", [("class", "class"), ("writeup", "writeup")], indirect=["flow_src"])
+def flag_args(harness: Harness, flags: Dict[str, tuple]) -> List[str]:
+    """The arguments that pass each flag its value, writing each "@<name>" file into the harness first."""
+    out: List[str] = []
+    for flag, (value, _, want) in flags.items():
+        if value is not None and value.startswith("@"):
+            path = harness.root / value[1:]
+            path.write_text(want)
+            value = str(path)
+        out += [flag] if value is None else [flag, value]
+    return out
+
+
+@pytest.mark.parametrize("flow_src,flow", [(f, f) for f in FLAG_IN_BODY], indirect=["flow_src"])
 def test_every_flag_a_flow_takes_reaches_its_body(harness, flow_src, flow):
     """A flag a flow takes and its body ignores is the silent no-op the refusals exist to stop, on an ACK-gated run."""
-    extra = [a for flag, (value, _, _) in FLAG_IN_BODY[flow].items() for a in (flag, value)]
-    r = harness.run(*FLOWS[flow]["args"], *extra, "--dry-run", env=env_for(flow, flow_src))
+    r = harness.run(*FLOWS[flow]["args"], *flag_args(harness, FLAG_IN_BODY[flow]), "--dry-run",
+                    env=env_for(flow, flow_src))
     assert r.returncode == 0, r.stderr
     body = json.loads(r.stdout)
     for flag, (_, key, want) in FLAG_IN_BODY[flow].items():
         assert body[key] == want, (flag, key, body)
 
 
+def takes_lists() -> Dict[str, List[str]]:
+    """The shell's allowlists, run -> the flags it takes: each arm's ``_takes="..."`` and the ``_takes+="..."`` lines
+    that continue it."""
+    block = SCRIPT_TEXT.split('case "$MODE" in\n  podcast)', 1)[1].split("\nesac\n", 1)[0]
+    takes: Dict[str, List[str]] = {}
+    run = "podcast"
+    for line in ("  podcast)" + block).splitlines():
+        arm = re.match(r'^  ([a-z-]+)\)\s+_takes="([^"]*)"$', line)
+        more = re.match(r'^\s+_takes\+="([^"]*)"$', line)
+        if arm:
+            run = arm.group(1)
+            takes[run] = arm.group(2).split()
+        elif more:
+            takes[run] += more.group(1).split()
+    return takes
+
+
 def test_the_flags_a_flow_takes_are_the_ones_its_body_carries():
     """The shell's allowlist (``_takes``) against :data:`FLAG_IN_BODY`: a flag added to a flow's list without a body
-    key behind it turns this red."""
-    takes = dict(re.findall(r'^  ([a-z-]+)\)\s+_takes="([^"]*)"$', SCRIPT_TEXT, flags=re.M))
-    assert set(takes) == set(FLOWS), takes
-    for flow, listed in takes.items():
+    key behind it turns this red. The podcast and the course have allowlists too, and are pinned by their own tests."""
+    takes = takes_lists()
+    assert set(takes) == set(FLOWS) | {"podcast", "course"}, takes
+    for flow in FLOWS:
         mode_flag = FLOWS[flow]["args"][0]
-        assert set(listed.split()) - {mode_flag} == set(FLAG_IN_BODY.get(flow) or {}), (flow, listed)
+        assert set(takes[flow]) - {mode_flag} == set(FLAG_IN_BODY.get(flow) or {}), (flow, takes[flow])
 
 
 # ---------------------------------------------------------------------------------------------
@@ -695,8 +764,8 @@ def test_a_flow_that_goes_well_posts_triggers_reads_back_and_exits_0(harness, fl
     assert url_of(create) == FLOWS[flow]["create"]
     assert headers(create) == ["Authorization: Bearer dummy-test-key", "X-On-Behalf-Of: user_abc123",
                                "X-On-Behalf-Of-Email: ops team@example.com", "Content-Type: application/json"]
-    body = {"class": EXPECTED_CLASS_BODY, "writeup": EXPECTED_WRITEUP_BODY, "video-export": None,
-            "scorm-export": "{}"}[flow]
+    body = {"class": EXPECTED_CLASS_BODY, "writeup": EXPECTED_WRITEUP_BODY,
+            "interview-prep": EXPECTED_INTERVIEW_PREP_BODY, "video-export": None, "scorm-export": "{}"}[flow]
     if body is None:
         assert "-d" not in create, "the video export's route declares no body"
     else:
