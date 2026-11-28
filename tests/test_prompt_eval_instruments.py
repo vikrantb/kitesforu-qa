@@ -62,7 +62,7 @@ def test_names_the_material_lacks_are_listed_and_sourced_ones_are_not():
     material = "Alexander Fleming noticed mould in London in 1928. Howard Florey and Ernst Chain purified it."
     text = ("In 1928 Alexander Fleming saw it. Then Dr. Noah Reyes said Fleming's dish was odd. "
             "“Look,” said Howard Florey. The AI and DNA in London were fine, I'm sure. "
-            "Sam laughed, and Priya Nair agreed.")
+            "We heard Sam laugh, and Priya Nair agreed.")
     assert unsourced_names(text, material, frozenset({"Sam"})) == ["Dr Noah Reyes", "Priya Nair"]
 
 
