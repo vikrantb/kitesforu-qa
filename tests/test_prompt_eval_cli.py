@@ -56,6 +56,17 @@ def test_fixtures_inside_the_repo_are_refused_with_a_clear_error(capsys):
     assert "PUBLIC" in capsys.readouterr().err
 
 
+def test_a_run_name_that_lands_inside_the_repo_is_refused(tmp_path, capsys):
+    fixtures = tmp_path / "fixtures"
+    for arm in ("old-arm", "new-arm"):
+        write_output(fixtures, arm, "fiction-bedtime-monologue", "1", [("Narrator", f"The otter yawned ({arm}).")])
+    escape = REPO_ROOT / "judging-by-mistake"
+    assert main(["packets", "--fixtures", str(fixtures), "--run", str(escape), "--row",
+                 "fiction-bedtime-monologue"]) == 1
+    assert "PUBLIC" in capsys.readouterr().err
+    assert not escape.exists()
+
+
 def test_an_unknown_row_is_refused(tmp_path, capsys):
     (tmp_path / "fixtures" / "arms" / "a").mkdir(parents=True)
     assert main(["instruments", "--fixtures", str(tmp_path / "fixtures"), "--row", "no-such-row"]) == 1

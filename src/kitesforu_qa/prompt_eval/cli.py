@@ -70,12 +70,12 @@ def main(argv: list[str] | None = None) -> int:
             run = build_run(select_rows(rows, args.row), _open_arms(fixtures, args),
                             families=tuple(args.family) or FAMILIES, roles=tuple(args.role) or ROLES,
                             seed=args.seed)
-            run_dir = fixtures / "judging" / args.run
+            run_dir = require_private(fixtures / "judging" / args.run, "judging run")
             write_run(run, run_dir)
             print(f"{len(run.packets)} packets in {run_dir / 'packets'}; key in {run_dir / 'key.json'}; "
                   f"hand each judge one packet file, never the key.")
         elif args.command == "unblind":
-            run_dir = fixtures / "judging" / args.run
+            run_dir = require_private(fixtures / "judging" / args.run, "judging run")
             key = json.loads((run_dir / "key.json").read_text(encoding="utf-8"))
             report = build_report(key, read_answers(run_dir / "answers"))
             text = render_report(report)
