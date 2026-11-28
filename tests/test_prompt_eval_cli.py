@@ -1,0 +1,73 @@
+"""The prompt-eval command line runs packets -> answers -> unblind, and instruments, over a private fixtures dir."""
+
+import json
+from pathlib import Path
+
+from synthetic_eval_fixtures import write_output
+
+from kitesforu_qa.prompt_eval.cli import main
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_packets_then_unblind_end_to_end(tmp_path, capsys):
+    fixtures = tmp_path / "fixtures"
+    for arm in ("old-arm", "new-arm"):
+        for sample in ("1", "2"):
+            write_output(fixtures, arm, "fiction-bedtime-monologue", sample,
+                         [("Narrator", f"The otter yawned ({arm} {sample}).")])
+    assert main(["packets", "--fixtures", str(fixtures), "--run", "r1", "--row", "fiction-bedtime-monologue",
+                 "--family", "openai", "--role", "verdict"]) == 0
+    run_dir = fixtures / "judging" / "r1"
+    manifest = json.loads((run_dir / "manifest.json").read_text())
+    assert [m["persona"] for m in manifest] == ["Grace", "Grace"]
+    key = json.loads((run_dir / "key.json").read_text())
+    # A judge who always prefers new-arm and keeps listening only to it.
+    for item in manifest:
+        packet = json.loads((run_dir / item["file"]).read_text())
+        labels = key["packets"][item["packet_id"]]["labels"]
+        ranking = sorted((o["label"] for o in packet["outputs"]),
+                         key=lambda label: labels[label]["arm"] != "new-arm")
+        answer = {"packet_id": item["packet_id"], "ranking": ranking,
+                  "per_output": [{"label": label, "keep_listening": labels[label]["arm"] == "new-arm"}
+                                 for label in ranking]}
+        (run_dir / "answers" / f"{item['packet_id']}.json").write_text(json.dumps(answer))
+    capsys.readouterr()
+    assert main(["unblind", "--fixtures", str(fixtures), "--run", "r1"]) == 0
+    printed = capsys.readouterr().out
+    report = json.loads((run_dir / "report.json").read_text())
+    arms = report["rows"]["fiction-bedtime-monologue"]["arms"]
+    assert arms["new-arm"]["keep_listening"] == "4/4" and arms["old-arm"]["keep_listening"] == "0/4"
+    assert arms["new-arm"]["mean_rank"] < arms["old-arm"]["mean_rank"]
+    assert "n=4" in printed and (run_dir / "report.txt").read_text() == printed
+
+
+def test_instruments_print_a_summary_with_the_n(tmp_path, capsys):
+    fixtures = tmp_path / "fixtures"
+    write_output(fixtures, "arm-one", "short-octopus-hearts", "1", [("Narrator", "Here's the thing about hearts.")])
+    out = tmp_path / "measures.json"
+    assert main(["instruments", "--fixtures", str(fixtures), "--row", "short-octopus-hearts", "--out", str(out)]) == 0
+    assert "n=1" in capsys.readouterr().out
+    assert json.loads(out.read_text())["outputs"][0]["copied_phrases"]["total"] == 1
+
+
+def test_fixtures_inside_the_repo_are_refused_with_a_clear_error(capsys):
+    assert main(["instruments", "--fixtures", str(REPO_ROOT / "eval_set")]) == 1
+    assert "PUBLIC" in capsys.readouterr().err
+
+
+def test_a_run_name_that_lands_inside_the_repo_is_refused(tmp_path, capsys):
+    fixtures = tmp_path / "fixtures"
+    for arm in ("old-arm", "new-arm"):
+        write_output(fixtures, arm, "fiction-bedtime-monologue", "1", [("Narrator", f"The otter yawned ({arm}).")])
+    escape = REPO_ROOT / "judging-by-mistake"
+    assert main(["packets", "--fixtures", str(fixtures), "--run", str(escape), "--row",
+                 "fiction-bedtime-monologue"]) == 1
+    assert "PUBLIC" in capsys.readouterr().err
+    assert not escape.exists()
+
+
+def test_an_unknown_row_is_refused(tmp_path, capsys):
+    (tmp_path / "fixtures" / "arms" / "a").mkdir(parents=True)
+    assert main(["instruments", "--fixtures", str(tmp_path / "fixtures"), "--row", "no-such-row"]) == 1
+    assert "unknown row ids" in capsys.readouterr().err

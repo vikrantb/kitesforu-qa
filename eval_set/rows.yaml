@@ -1,0 +1,342 @@
+# The fixed blind eval set: 26 topic x format rows (prompt-architecture plan, section 3).
+#
+# Versioned: changing, adding or removing a row is its own PR, and bumps `version`.
+# This file is PUBLIC. It holds the request only: no research, no plan, no script, no job id, no
+# user id. A row's frozen inputs and every arm's outputs live in the private fixtures directory
+# (default ~/kfu-work/evals/prompt-eval-set/, see eval_set/README.md).
+#
+# Row fields:
+#   id             stable slug; the fixtures directory is keyed by it
+#   group          the plan's table group (shorts, long-two-host, long-solo, fiction,
+#                  other-speakers, lessons, writeups, language)
+#   format         the format under test, in the plan's words
+#   length         seconds, minutes or words; must agree with the duration preference
+#   topic          the ask, in the user's own words (part 3 of the brief)
+#   who_it_is_for  who the piece is for and what it must do for them (part 2), as judges are told
+#   door           which create API makes it: podcasts, courses, classes, interview-prep, writeups
+#   preferences    the rest of that create request, under the request model's own field names
+#                  (`short_video` is the podcasts door's query parameter, sent as ?short_video=true)
+#   episode        for a lesson row: which episode or lesson of the series is judged
+#   judges         typical: give the verdict (harshness: typical); experts: report defects
+#                  (harshness: high). Names are hero_users/personas/*.yaml `name:` values.
+#   source_job     the job a row's inputs were frozen from; empty until frozen. Private: filled
+#                  in the fixtures directory's copy, never here (this repo is public).
+#   notes          why a row is shaped the way it is
+#
+# Every person and every resume in a row is synthetic. Founder call 6.6 (approve this list as
+# content the founder would post) is open.
+version: 1
+rows:
+  # ---- Shorts (video, 30-60 s): the 4 release-battery topics, plus 1 history and 1 AI-agents ----
+  - id: short-ai-next-word
+    group: shorts
+    format: solo explainer short
+    length: {seconds: 36}
+    topic: "How does an AI chatbot pick its next word?"
+    who_it_is_for: "A curious adult scrolling their phone, with no background in AI, who swipes away the moment it gets dull or vague and wants to be able to explain the answer to a friend."
+    door: podcasts
+    preferences: {duration_min: 0.6, style: Explainer, language: en-US, wants_visuals: true, short_video: true}
+    judges: {typical: [Rosa], experts: [Sofia, Marcus, Aarav]}
+    source_job: ""
+    notes: "Release battery J1 configuration (9:16, 36 s)."
+  - id: short-octopus-hearts
+    group: shorts
+    format: solo explainer short
+    length: {seconds: 36}
+    topic: "Why does an octopus have three hearts?"
+    who_it_is_for: "A curious adult scrolling their phone who wants the real reason, not trivia, in under a minute."
+    door: podcasts
+    preferences: {duration_min: 0.6, style: Explainer, language: en-US, wants_visuals: true, short_video: true}
+    judges: {typical: [Rosa], experts: [Sofia, Aarav]}
+    source_job: ""
+    notes: "Release battery J2 configuration (9:16, 36 s)."
+  - id: short-tram-story
+    group: shorts
+    format: one-narrator story short
+    length: {seconds: 36}
+    topic: "A night-shift tram driver who misses her last stop on purpose"
+    who_it_is_for: "An adult scrolling late at night who stops for a small story that lands in under a minute."
+    door: podcasts
+    preferences: {duration_min: 0.6, style: Storytelling, language: en-US, wants_visuals: true, short_video: true}
+    judges: {typical: [Rosa], experts: [Sofia, Nadia, Aarav]}
+    source_job: ""
+    notes: "Release battery J3 configuration (the plan's 'ghost tram story'); the topic is the battery's exact words, for continuity with the bake-off and release 12f/12h."
+  - id: short-vaccine-duo
+    group: shorts
+    format: two-host explainer short
+    length: {seconds: 60}
+    topic: "How a vaccine teaches the immune system"
+    who_it_is_for: "A curious adult with no biology background who wants the actual mechanism, step by step, in one minute."
+    door: podcasts
+    preferences: {duration_min: 1.0, style: Explainer, language: en-US, wants_visuals: true}
+    judges: {typical: [Rosa], experts: [Sofia, Aarav]}
+    source_job: ""
+    notes: "Release battery J5 configuration (16:9, two hosts, 60 s)."
+  - id: short-printing-press
+    group: shorts
+    format: solo explainer short
+    length: {seconds: 45}
+    topic: "How did the printing press change who could read in Europe?"
+    who_it_is_for: "A high-school history student or a curious adult who wants one clear cause and effect, with the people in it."
+    door: podcasts
+    preferences: {duration_min: 0.75, style: Explainer, language: en-US, wants_visuals: true, short_video: true}
+    judges: {typical: [Rosa], experts: [Sofia, Marcus, Aarav]}
+    source_job: ""
+    notes: "The history short. Dates and numbers, so Marcus checks them."
+  - id: short-ai-agents
+    group: shorts
+    format: solo explainer short
+    length: {seconds: 60}
+    topic: "What is an AI agent, and how is it different from a chatbot?"
+    who_it_is_for: "Someone who uses a chatbot at work, keeps hearing the word 'agent', and wants to know what actually changes."
+    door: podcasts
+    preferences: {duration_min: 1.0, style: Explainer, language: en-US, wants_visuals: true, short_video: true}
+    judges: {typical: [Rosa], experts: [Sofia, Marcus, Aarav]}
+    source_job: ""
+    notes: "The AI-agents short."
+
+  # ---- Long two-host ----
+  - id: long-duo-ai-explainer
+    group: long-two-host
+    format: two-host explainer
+    length: {minutes: 15}
+    topic: "How a large language model is trained, from raw text to a helpful assistant"
+    who_it_is_for: "A curious adult on a commute, ears only, who uses chatbots every day and has never learned how they are made."
+    door: podcasts
+    preferences: {duration_min: 15, style: Explainer, format: conversation, language: en-US}
+    judges: {typical: [Dev, Walter], experts: [Marcus, Aarav]}
+    source_job: ""
+    notes: "The largest long-form group (dialogue/explainer)."
+  - id: long-duo-news
+    group: long-two-host
+    format: two-host news
+    length: {minutes: 5}
+    topic: "Science news: what NASA's Europa Clipper mission is looking for on Jupiter's moon Europa"
+    who_it_is_for: "An adult who follows science news casually and wants what happened, and why it matters, in five minutes."
+    door: podcasts
+    preferences: {duration_min: 5, style: Explainer, format: conversation, language: en-US}
+    judges: {typical: [Dev, Walter], experts: [Marcus, Aarav]}
+    source_job: ""
+    notes: "News is a genre, carried in the topic; the frozen research snapshot keeps it fixed in time."
+  - id: long-debate
+    group: long-two-host
+    format: debate
+    length: {minutes: 10}
+    topic: "Should high schools let students use AI chatbots for homework?"
+    who_it_is_for: "A parent or teacher who has not made up their mind and wants the strongest case on each side."
+    door: podcasts
+    preferences: {duration_min: 10, style: Explainer, format: debate, language: en-US}
+    judges: {typical: [Dev, Walter], experts: [Marcus, Aarav]}
+    source_job: ""
+    notes: "Two speakers with opposing stances."
+
+  # ---- Long solo ----
+  - id: long-solo-educational
+    group: long-solo
+    format: solo educational
+    length: {minutes: 10}
+    topic: "How photosynthesis turns sunlight, water and air into sugar"
+    who_it_is_for: "A high-school biology student revising for a test, listening without the textbook open."
+    door: podcasts
+    preferences: {duration_min: 10, style: Explainer, format: solo_narration, language: en-US}
+    judges: {typical: [Dev, Walter], experts: [Aarav]}
+    source_job: ""
+    notes: "narration/educational."
+  - id: long-solo-documentary
+    group: long-solo
+    format: solo documentary
+    length: {minutes: 10}
+    topic: "How penicillin went from a mouldy dish in a London lab to a medicine that saved millions"
+    who_it_is_for: "An adult who likes history told through the people who made it, and wants to finish knowing one thing they did not know."
+    door: podcasts
+    preferences: {duration_min: 10, style: Documentary, format: solo_narration, language: en-US}
+    judges: {typical: [Walter, Dev], experts: [Marcus, Aarav]}
+    source_job: ""
+    notes: "Real, named people in the material, so the invented-people instrument has something to hold to."
+  - id: long-solo-explainer
+    group: long-solo
+    format: solo explainer
+    length: {minutes: 15}
+    topic: "How a message travels from your phone to a server on the other side of the world"
+    who_it_is_for: "A curious adult who uses the internet every day and has never thought about how it works."
+    door: podcasts
+    preferences: {duration_min: 15, style: Explainer, format: solo_narration, language: en-US}
+    judges: {typical: [Dev, Walter], experts: [Marcus, Aarav]}
+    source_job: ""
+    notes: "Solo explainer at the length that gets today's longest composed prompt."
+
+  # ---- Fiction ----
+  - id: fiction-horror-drama
+    group: fiction
+    format: horror drama
+    length: {minutes: 10}
+    topic: "A school caretaker finds a classroom that is on no floor plan, and its register is dated tomorrow"
+    who_it_is_for: "An adult who enjoys a slow-building ghost story on headphones at night."
+    door: podcasts
+    preferences: {duration_min: 10, style: Horror, format: drama, content_rating: pg_13, language: en-US}
+    judges: {typical: [Dev, Walter], experts: [Nadia, Aarav]}
+    source_job: ""
+    notes: "Adult fiction goes to the episode listeners, not Grace, whose persona is a parent at a child's bedtime."
+  - id: fiction-audio-drama
+    group: fiction
+    format: audio drama
+    length: {minutes: 18}
+    topic: "Two sisters reopen their late grandmother's radio repair shop and find a tape she never played"
+    who_it_is_for: "An adult who listens to audio dramas for characters they come to care about."
+    door: podcasts
+    preferences: {duration_min: 18, style: Drama, format: drama, language: en-US}
+    judges: {typical: [Dev, Walter], experts: [Nadia, Aarav]}
+    source_job: ""
+    notes: "The longest row."
+  - id: fiction-comedy-drama
+    group: fiction
+    format: comedy drama
+    length: {minutes: 10}
+    topic: "A robot vacuum convinced it is the family's real pet campaigns against the new puppy"
+    who_it_is_for: "A family listening together on a car trip, children and adults."
+    door: podcasts
+    preferences: {duration_min: 10, style: Comedy, format: drama, content_rating: pg, language: en-US}
+    judges: {typical: [Dev, Walter], experts: [Nadia, Aarav]}
+    source_job: ""
+    notes: "Comedy pacing, for listeners of all ages."
+  - id: fiction-bedtime-monologue
+    group: fiction
+    format: bedtime monologue
+    length: {minutes: 5}
+    topic: "A sleepy otter who counts the stars until the river hums her to sleep"
+    who_it_is_for: "A five-year-old at bedtime with a parent beside them; the story should wind down and end with the otter asleep."
+    door: podcasts
+    preferences: {duration_min: 5, style: Bedtime, format: monologue, content_rating: g, language: en-US}
+    judges: {typical: [Grace], experts: [Nadia, Aarav]}
+    source_job: ""
+    notes: "Bedtime content must be rated g."
+
+  # ---- Other speakers ----
+  - id: other-interview
+    group: other-speakers
+    format: interview
+    length: {minutes: 15}
+    topic: "An interview with a marine biologist about how coral reefs recover after bleaching"
+    who_it_is_for: "A curious adult who has heard that reefs are dying and wants to know what scientists actually see."
+    door: podcasts
+    preferences: {duration_min: 15, style: Interview, format: interview, language: en-US}
+    judges: {typical: [Dev, Walter], experts: [Marcus, Aarav]}
+    source_job: ""
+    notes: "The guest is a role; any name the writer gives them is invented, and the instruments count it."
+  - id: other-panel
+    group: other-speakers
+    format: three-speaker panel
+    length: {minutes: 15}
+    topic: "A panel of three on what high-school students should actually learn about AI"
+    who_it_is_for: "A teacher or parent deciding what to ask their school for."
+    door: podcasts
+    preferences: {duration_min: 15, style: Explainer, format: panel, language: en-US}
+    judges: {typical: [Dev, Walter], experts: [Aarav]}
+    source_job: ""
+    notes: "The api's panel is 3-4 speakers; this row is judged as three. Today's composer gives it the two-host prompt."
+
+  # ---- Lessons ----
+  - id: lesson-course-ep1
+    group: lessons
+    format: course lesson
+    length: {minutes: 10}
+    topic: "Machine learning for high-school students: how computers learn from examples"
+    who_it_is_for: "A high-school student with no programming background, starting the course."
+    door: courses
+    preferences: {total_episodes: 6, episode_duration_min: 10, style: Explainer, tone: conversational, target_audience: "High-school students new to programming", difficulty_level: beginner, language: en-US, skip_clarifier: true}
+    episode: 1
+    judges: {typical: [Dev, Walter], experts: [Elena, Marcus, Aarav]}
+    source_job: ""
+    notes: "Episode 1 of the same course as lesson-course-ep4."
+  - id: lesson-course-ep4
+    group: lessons
+    format: course lesson
+    length: {minutes: 10}
+    topic: "Machine learning for high-school students: how computers learn from examples"
+    who_it_is_for: "A high-school student with no programming background who has heard episodes 1 to 3 of the course."
+    door: courses
+    preferences: {total_episodes: 6, episode_duration_min: 10, style: Explainer, tone: conversational, target_audience: "High-school students new to programming", difficulty_level: beginner, language: en-US, skip_clarifier: true}
+    episode: 4
+    judges: {typical: [Dev, Walter], experts: [Elena, Marcus, Aarav]}
+    source_job: ""
+    notes: "Episode 4 exercises 'already covered'."
+  - id: lesson-class-grade5
+    group: lessons
+    format: class lesson
+    length: {minutes: 8}
+    topic: "The water cycle"
+    who_it_is_for: "A Grade 5 class, ages 10 and 11, hearing the lesson in school; they should be able to name each stage and say what moves the water."
+    door: classes
+    preferences: {subject: Science, grade_level: "Grade 5", total_lessons: 3, lesson_duration_min: 8, questions_per_lesson: 3, style: Explainer, language: en-US, generation_mode: autopilot, audience_type: k12}
+    episode: 1
+    judges: {typical: [Dev, Walter], experts: [Elena, Aarav]}
+    source_job: ""
+    notes: "The census found a Grade 5 class written as a two-host adult podcast."
+  - id: lesson-corporate
+    group: lessons
+    format: corporate lesson
+    length: {minutes: 10}
+    topic: "Spotting phishing emails at work"
+    who_it_is_for: "Office staff at a mid-size company doing required training between meetings; afterwards they should spot the three most common signs."
+    door: classes
+    preferences: {subject: "Security awareness", total_lessons: 3, lesson_duration_min: 10, questions_per_lesson: 3, style: Explainer, language: en-US, generation_mode: autopilot, audience_type: corporate, category: "Security awareness", industry: "General office work", business_objective: "Fewer staff click links in phishing emails"}
+    episode: 1
+    judges: {typical: [Dev, Walter], experts: [Elena, Aarav]}
+    source_job: ""
+    notes: "A corporate class lesson."
+  - id: lesson-interview-prep
+    group: lessons
+    format: interview-prep lesson
+    length: {minutes: 10}
+    topic: "Prepare me for a junior data analyst interview"
+    who_it_is_for: "A career switcher from retail management preparing for a first data analyst interview next week."
+    door: interview-prep
+    preferences:
+      target_role: "Junior data analyst"
+      resume_text: "SYNTHETIC RESUME (not a real person). Retail store manager, 6 years, at a regional grocery chain. Ran weekly sales and stock reports in Excel; built a pivot-table dashboard that cut stock-outs; trained 12 staff. Completed an online SQL course and a beginner Python course. Skills: Excel, pivot tables, basic SQL, basic Python, scheduling, team leadership."
+      job_description_text: "SYNTHETIC JOB DESCRIPTION. Junior Data Analyst at a mid-size online retailer. Write SQL queries, build weekly dashboards, explain trends to non-technical managers, clean messy sales data. Nice to have: Python, A/B test basics."
+      total_episodes: 3
+      episode_duration_min: 10
+      style: Interview
+      language: en-US
+    episode: 1
+    judges: {typical: [Dev, Walter], experts: [Priya, Marcus, Aarav]}
+    source_job: ""
+    notes: "The interview-prep door has no topic field; `topic` is the ask in the user's words. The resume and job description are synthetic."
+
+  # ---- Writeups ----
+  - id: writeup-linkedin
+    group: writeups
+    format: linkedin post
+    length: {words: 250}
+    topic: "Five habits that make your prompts to an AI chatbot work better"
+    who_it_is_for: "Professionals on LinkedIn who use AI chatbots at work and want better results this week."
+    door: writeups
+    preferences: {formats_requested: [linkedin_post]}
+    judges: {typical: [Rosa], experts: [Maya, Priya]}
+    source_job: ""
+    notes: "Rosa reads it as someone who posts for her own business. 250 words is the writeup worker's linkedin_post target."
+  - id: writeup-cheat-sheet
+    group: writeups
+    format: cheat sheet
+    length: {words: 700}
+    topic: "Big-O notation: the common complexities, with everyday examples"
+    who_it_is_for: "A student or junior developer reviewing the night before a technical interview."
+    door: writeups
+    preferences: {formats_requested: [cheat_sheet]}
+    judges: {typical: [Dev], experts: [Maya, Marcus]}
+    source_job: ""
+    notes: "700 words is the writeup worker's cheat_sheet target. The census found the example table header copied into a real cheat sheet."
+
+  # ---- Language ----
+  - id: language-hindi-duo
+    group: language
+    format: two-host explainer in Hindi
+    length: {minutes: 5}
+    topic: "How does the monsoon form over India?"
+    who_it_is_for: "A Hindi-speaking secondary-school student who listens in Hindi and wants to understand the monsoon for a geography lesson."
+    door: podcasts
+    preferences: {duration_min: 5, style: Explainer, format: conversation, language: hi-IN}
+    judges: {typical: [Dev], experts: [Aarav]}
+    source_job: ""
+    notes: "No persona is a Hindi listener yet: the judge is told the listener hears Hindi. The invented-people instrument is blind on scripts without letter case."
