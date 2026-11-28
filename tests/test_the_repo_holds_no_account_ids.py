@@ -5,30 +5,14 @@ shapes are not enforced here yet: this repo still holds some, and removing them 
 """
 
 import re
-import subprocess
 from pathlib import Path
+
+from committed_files import committed_files
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 ACCOUNT_ID = re.compile(r"user_[A-Za-z0-9]{20,}")
 # The positive control: a scan that does not reach these files has scanned the wrong population.
 KNOWN_COMMITTED_FILES = {"README.md", "pyproject.toml", "tests/test_audio_overhaul_pipeline_invariants.py"}
-TOOL_CACHE_DIRS = frozenset({"__pycache__", ".pytest_cache", ".ruff_cache"})
-
-
-def committed_files(root: Path) -> list[str]:
-    """The files git would commit under root; in a tree exported without git metadata, every file but tool caches."""
-    if (root / ".git").exists():
-        listing = subprocess.run(
-            ["git", "-C", str(root), "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
-            capture_output=True,
-            check=True,
-        )
-        return sorted({name for name in listing.stdout.decode("utf-8").split("\0") if name})
-    return sorted(
-        str(path.relative_to(root))
-        for path in root.rglob("*")
-        if path.is_file() and not TOOL_CACHE_DIRS.intersection(path.relative_to(root).parts)
-    )
 
 
 def test_no_committed_file_holds_an_account_id():

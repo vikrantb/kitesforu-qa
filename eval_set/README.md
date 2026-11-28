@@ -1,0 +1,94 @@
+# The prompt eval set
+
+26 fixed rows (`rows.yaml`) that every prompt or writer-model change is judged on, blind, before it rolls out
+(prompt-architecture plan, section 3). The harness is `src/kitesforu_qa/prompt_eval/`; it costs $0 and calls no
+model. Judging is done by agents you run; the harness builds what they read and scores what they answer.
+
+**This repo is public. It holds the rows and the code only.** A row's frozen research, plan and every arm's
+outputs are real content: they live in a private fixtures directory, by default `~/kfu-work/evals/prompt-eval-set/`.
+Every command takes `--fixtures DIR` and refuses a directory inside this checkout, and
+`tests/test_the_repo_holds_no_eval_fixture.py` fails if a fixture-shaped file is committed. Never put fixtures in
+`kitesforu-dev-podcasts` either: that bucket is public.
+
+## The fixtures directory
+
+```
+rows/<row_id>/research.md          frozen research snapshot (absent when the job ran no research)
+rows/<row_id>/plan.md              frozen plan snapshot (absent when the job had none)
+rows/<row_id>/source.json          which job the row was frozen from (the public rows.yaml keeps source_job empty)
+arms/<arm>/arm.json                optional {"model": "<catalog id>", "prompt": "<what the prompt is>"}
+arms/<arm>/<row_id>/<sample>.json  one output: {"dialogue": [{"speaker": "Host1", "text": "..."}]} or {"text": "..."}
+judging/<run>/                     packets/, manifest.json, key.json, answers/, report.json, report.txt
+```
+
+## Freeze a row's inputs from an existing job (read-only; not automated yet)
+
+Pick a completed job whose request matches the row (topic, door and preferences). Read its `podcast_jobs`
+document; never write to it. On a short explainer job of 2026-11-25 the fields were:
+
+- the request as stored: `inputs` (topic, duration_min, style, language);
+- the research: `research_results[*].content` (joined in order) -> `rows/<row_id>/research.md`;
+- the plan: `preferences._nonfiction_blueprint` and `outline` for non-fiction; a fiction job's `story_plan` /
+  `story_brief` were empty on that witness, so confirm the fiction fields on a real fiction job before freezing one;
+- the shipped script, if the baseline reuses it: `outputs.script.dialogue` -> `arms/shipped/<row_id>/1.json`.
+
+```python
+from google.cloud import firestore
+doc = firestore.Client(project="kitesforu-dev").collection("podcast_jobs").document(JOB_ID).get().to_dict()
+```
+
+Write the job id to `rows/<row_id>/source.json` in the fixtures directory, never into `rows.yaml`. A course, class
+or interview-prep row is frozen from the child episode job named by its `episode`. Any person or resume in a
+frozen input must be synthetic; if the source job used real personal content, do not freeze it.
+
+## Run an arm
+
+An arm is one prompt with one writer model. Render each row's prompt from its frozen inputs, call the writer through
+the workers' provider adapters by catalog id (plan section 4; that runner is not built yet), and write each sample
+to `arms/<arm>/<row_id>/<sample>.json`. Two samples per row; the noise band needs them. Log the spend estimate to
+the ledger before the run, and the actual after.
+
+## Judge
+
+```
+python -m kitesforu_qa.prompt_eval packets --run 2026-12-01-baseline --arm shipped --arm brief-luna
+```
+
+writes one packet per judge pass to `judging/<run>/packets/`, a `manifest.json` saying which persona and model
+family reads each packet, and `key.json` apart from them. Every routed judge in every family (anthropic, openai,
+google) reads every row twice, the second time in the reverse order. A packet holds the request (`what`,
+`who_it_is_for`, `ask`) and the outputs as `Script A`, `Script B`...; never an arm, model, prompt or sample name.
+`packets` refuses a run whose outputs name an arm's model.
+
+Spawn one judge per manifest line, from that family, given only its persona file
+(`hero_users/personas/*.yaml`, by `name:`) and its packet: never the key, never the arm list, never what you
+expect. Typical users (`role: verdict`) answer keep-listening, sounds-like-a-person, did-what-was-asked, defects
+and a ranking; experts (`role: defects`) list defects only. Save each answer as `judging/<run>/answers/<packet_id>.json`.
+
+```
+python -m kitesforu_qa.prompt_eval unblind --run 2026-12-01-baseline
+```
+
+prints, per row and arm, the mean rank (0 best, 1 worst, normalised per packet), the keep-listening rate and each
+one's n; per row, the noise band (the largest spread between two samples of one arm); and per arm, the score
+pooled over rows and split by judge family. A malformed answer is refused, not dropped; unanswered packets are
+counted. Two samples per row is small n, and every report says the n.
+
+## Instruments ($0, measurements, never gates)
+
+```
+python -m kitesforu_qa.prompt_eval instruments --arm brief-luna --out ~/kfu-work/evals/prompt-eval-set/measures.json
+```
+
+- **Length against budget**: words against the row's target at the workers' pace (165 wpm born-short, 80 wpm
+  episode, a writeup's word target), with the ±15% band. No intro/outro subtraction, so an episode target reads
+  a little high.
+- **Copied-template phrases**: counts of `copied_phrases.yaml`, seeded from the 2026-11-26 census.
+- **Unsourced names**: capitalised names whose words the material (request plus frozen snapshots) never mentions.
+  A simple capitalised-word diff, not NER: it also counts places and brands, misses a name that starts a sentence
+  on its own, and is blind on scripts without letter case (Hindi).
+
+## Changing the set
+
+A row change is its own PR and bumps `version` in `rows.yaml`; a change to `copied_phrases.yaml` is its own PR too.
+Scores from before and after either change are not comparable. Founder call 6.6 (approve the topic list) is open.

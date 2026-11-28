@@ -1,0 +1,70 @@
+# Phrases our own prompts hand a writer, which outputs were found to copy.
+#
+# Read by src/kitesforu_qa/prompt_eval/copied_phrases.py, which COUNTS them in every arm's output. A count is a
+# measurement, never a gate: a phrase can be fine once, and an arm that copies none can still be bad.
+#
+# Seeded from the 2026-11-26 prompt-architecture census (private evidence; cited here by census file and
+# section, never by job id): census-longform-writer §6 "Templates and examples the model copies",
+# census-other-products Summary 5 and §1b "Template echoes across course+class scripts", and
+# census-planners-gates §2 "Real outputs that copied the templates".
+#
+# `text` matches as whole words, case-insensitive, with curly quotes straightened and any dash read as " — ".
+# `pattern` is a regular expression over that same normalised (lowercase) text.
+# Adding or removing a phrase is its own PR, like a row change: counts before and after are not comparable.
+phrases:
+  # Long-form writer (census-longform-writer §6)
+  - text: "wait —"
+    source: "longform §6: naturalness_rules Host2 filler 'Wait— ', copied as a line opener"
+  - text: "i love that"
+    source: "longform §6: naturalness_rules excitement example 'I love that.'"
+  - text: "so the central question here is"
+    source: "longform §6: blueprint 'KEEP ONE QUESTION… plant the central question', spoken aloud"
+  - text: "why does this matter right now"
+    source: "longform §6: STAKES 'why should I care', spoken as the question"
+  - pattern: "before (?:the )?next (?:episode|lesson)"
+    source: "longform §6 reflection example 'Before the next episode: …'; other-products §1b (12 of 98 course+class scripts)"
+  - text: "the reflection i'd leave"
+    source: "longform §6: reflection prompt, 'here's the reflection I'd leave anyone with'"
+  - text: "one more thing i'd leave you with"
+    source: "longform §6: blueprint 'leave one one more thing'"
+  - text: "here's something to sit with"
+    source: "longform §6: reflection prompt"
+  - text: "now ask yourself"
+    source: "longform §6: reflection prompt"
+  - pattern: ", back in (?:1[0-9]|20)[0-9]{2}\\b"
+    source: "longform §6: the code weave '<Subject>, back in <year>.' (factual_anchor.py)"
+  # Course and class scripts (census-other-products §1b)
+  - text: "here's the thing"
+    source: "other-products §1b: 19 of 98 course+class scripts"
+  - pattern: "take (?:it|the whole thing) apart"
+    source: "other-products §1b: persona signature 'Take it apart for a second—', 9 of 98"
+  - text: "picture this"
+    source: "other-products §1b: 7 of 98"
+  - pattern: "one (?:specific )?thing to (?:carry|remember|take)"
+    source: "other-products §1b: 4 of 98"
+  - text: "as we covered"
+    source: "other-products §1b: 1 of 98"
+  - text: "watch what happens when"
+    source: "other-products §1b: persona card signature phrase 'Watch what happens when—'"
+  # Writeups and interview prep (census-other-products Summary 5)
+  - text: "i bet you didn't know"
+    source: "other-products Summary 5: LinkedIn rule 'Open with I or a number'"
+  - text: "when to use | watch out for"
+    source: "other-products Summary 5: the cheat-sheet example table header, copied as the real header"
+  - text: "looking at your background in"
+    source: "other-products §1c: interview dialogue_rules verbatim opener"
+  - text: "when i've seen candidates succeed"
+    source: "other-products §1c: interview dialogue_rules"
+  - text: "now pause this episode"
+    source: "other-products §1c: interview dialogue_rules"
+  # Planner and gate formulas (census-planners-gates §2)
+  - pattern: "you(?:'d| might) think"
+    source: "planners-gates §2: content_craft hint 'you'd think X… but actually Y'"
+  - text: "but actually"
+    source: "planners-gates §2: content_craft genuine-turn reversal phrase"
+  - text: "but here's the real trick"
+    source: "planners-gates §2: a short that copied the pedagogy 'unexpected' line"
+  - text: "that's the common misconception"
+    source: "planners-gates §2: the research brief seeds a misconception for every topic"
+  - text: "wait, that can't be right"
+    source: "planners-gates §2: a two-host short that copied the formula"
