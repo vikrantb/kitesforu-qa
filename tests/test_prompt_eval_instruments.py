@@ -49,6 +49,7 @@ def test_copied_phrases_are_counted_through_case_quotes_and_dashes():
 
 def test_a_phrase_matches_only_as_whole_words():
     assert count_copied_phrases("I loved that, and I love thatch.", PHRASES) == {}
+    assert count_copied_phrases("We await — the bus. Hi love that.", PHRASES) == {}
     assert normalise("A–B -- C - D") == "a — b — c — d"
 
 

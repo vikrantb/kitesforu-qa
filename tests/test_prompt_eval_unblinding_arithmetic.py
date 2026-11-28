@@ -42,8 +42,10 @@ def verdict(packet_id, order, kept):
 PASS_A = verdict("p0001", ["x1", "y1", "x2", "z1", "y2", "z2"], kept={("x", "1"), ("y", "1"), ("x", "2")})
 PASS_B = verdict("p0002", ["x2", "x1", "y1", "y2", "z2", "z1"],
                  kept={("x", "2"), ("x", "1"), ("y", "1"), ("y", "2")})
-EXPERT = {"packet_id": "p0003", "per_output": [
-    {"label": label, "defects": ["invents a statistic"] if arm == "z" else []} for label, (arm, _) in LABELS.items()]}
+# An expert who ranks and votes anyway, the opposite way to the typical users: neither may move the score.
+EXPERT = {"packet_id": "p0003", "ranking": list(reversed(PASS_A["ranking"])), "per_output": [
+    {"label": label, "keep_listening": arm == "z", "defects": ["invents a statistic"] if arm == "z" else []}
+    for label, (arm, _) in LABELS.items()]}
 
 
 @pytest.fixture
