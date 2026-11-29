@@ -54,3 +54,16 @@ def test_a_digit_that_is_not_ascii_is_read_and_a_superscript_is_not_a_number():
 def test_a_number_said_three_times_gives_back_one_reading():
     said = "one thousand two hundred thirty four, " * 3
     assert spelled_number_insertions("They lent 1,234 books.", f"They lent {said}books.") == 6
+
+
+def test_a_price_read_as_dollars_and_cents_is_the_scripts_own_words():
+    prices = "$4.99, $3.49, $2.79, $5.29, $6.59"
+    heard = ("four dollars and ninety nine cents three dollars and forty nine cents two dollars and seventy nine "
+             "cents five dollars and twenty nine cents six dollars and fifty nine cents")
+    assert spoken_word_count("$4.99") == 6
+    assert spelled_number_insertions(f"Today: {prices}. Done.", f"today {heard} done") == 25
+
+
+@pytest.mark.parametrize("written, words", [("$1,999.99", 12), ("€2.50", 5), ("4.99", 4), ("$1.5", 4)])
+def test_only_money_with_two_decimals_has_a_cents_reading(written, words):
+    assert spoken_word_count(written) == words

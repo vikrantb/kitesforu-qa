@@ -71,3 +71,28 @@ def test_an_unknown_row_is_refused(tmp_path, capsys):
     (tmp_path / "fixtures" / "arms" / "a").mkdir(parents=True)
     assert main(["instruments", "--fixtures", str(tmp_path / "fixtures"), "--row", "no-such-row"]) == 1
     assert "unknown row ids" in capsys.readouterr().err
+
+
+def test_an_arm_family_or_role_named_twice_is_judged_once(tmp_path):
+    fixtures = tmp_path / "fixtures"
+    for arm in ("old-arm", "new-arm"):
+        write_output(fixtures, arm, "fiction-bedtime-monologue", "1", [("Narrator", f"The otter yawned ({arm}).")])
+    assert main(["packets", "--fixtures", str(fixtures), "--run", "r1", "--row", "fiction-bedtime-monologue",
+                 "--arm", "old-arm", "--arm", "old-arm", "--arm", "new-arm",
+                 "--family", "openai", "--family", "openai", "--role", "verdict", "--role", "verdict"]) == 0
+    run_dir = fixtures / "judging" / "r1"
+    key = json.loads((run_dir / "key.json").read_text())
+    assert key["packets"]
+    for packet in key["packets"].values():
+        assert sorted(label["arm"] for label in packet["labels"].values()) == ["new-arm", "old-arm"]
+    assert {(p["family"], p["role"]) for p in key["packets"].values()} == {("openai", "verdict")}
+
+
+def test_a_phrase_file_that_cannot_be_read_is_an_error_line_not_a_traceback(tmp_path, capsys):
+    fixtures = tmp_path / "fixtures"
+    write_output(fixtures, "old-arm", "short-octopus-hearts", "1", [("Narrator", "Octopuses have three hearts.")])
+    phrases = tmp_path / "phrases.yaml"
+    phrases.write_text("phrases:\n  - {pattern: '(unclosed', source: s}\n")
+    assert main(["instruments", "--fixtures", str(fixtures), "--row", "short-octopus-hearts",
+                 "--phrases", str(phrases)]) == 1
+    assert capsys.readouterr().err.startswith("error: ")

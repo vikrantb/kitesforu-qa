@@ -27,6 +27,7 @@ _SCALES = ((10**12, "trillion"), (10**9, "billion"), (10**6, "million"), (10**3,
 #: One part of a written token: a number (with thousands commas and a decimal part), a run of letters, or a sign.
 _TOKEN_PART = re.compile(r"\d[\d,]*(?:\.\d+)?|[^\W\d_]+|[%$£€]")
 _ORDINAL_SUFFIXES = frozenset({"st", "nd", "rd", "th"})
+_CURRENCY_SIGNS = frozenset("$£€")
 
 
 def normalised_words(text: str) -> list[str]:
@@ -61,15 +62,20 @@ def _cardinal_words(n: int) -> int:
 
 
 def spoken_word_count(written: str) -> int:
-    """The most words an English reading of a written token takes: "1,234" 7, "1.5%" 4, "$5" 2, "21st" 2. A number is
-    read as a cardinal or digit by digit, whichever is longer; a sign adds its words, an ordinal suffix none."""
+    """The most words an English reading of a written token takes: "1,234" 7, "1.5%" 4, "$5" 2, "$4.99" 6, "21st" 2.
+    A number is read as a cardinal or digit by digit, whichever is longer; an amount of money with two decimals also
+    as "four dollars and ninety nine cents"; a sign adds its words, an ordinal suffix none."""
+    parts = _TOKEN_PART.findall(written)
+    is_money = any(part in _CURRENCY_SIGNS for part in parts)
     words = 0
-    for part in _TOKEN_PART.findall(written):
+    for part in parts:
         if part[0].isdecimal():
             whole, _, decimals = part.partition(".")
             digits = whole.replace(",", "")
-            words += len(digits) if len(digits) > 15 else max(_cardinal_words(int(digits)), len(digits))
-            words += 1 + len(decimals) if decimals else 0
+            whole_words = len(digits) if len(digits) > 15 else max(_cardinal_words(int(digits)), len(digits))
+            point_reading = 1 + len(decimals) if decimals else 0
+            cents_reading = 1 + _cardinal_words(int(decimals)) + 1 if is_money and len(decimals) == 2 else 0
+            words += whole_words + max(point_reading, cents_reading)  # "and ninety nine cents"
         elif part in "%$£€":
             words += 1                                   # "percent", "dollars", as the recognizer writes them
         elif part not in _ORDINAL_SUFFIXES:

@@ -10,7 +10,7 @@ import json
 import sys
 from pathlib import Path
 
-from .copied_phrases import DEFAULT_PHRASES_FILE, load_phrases
+from .copied_phrases import DEFAULT_PHRASES_FILE, PhraseError, load_phrases
 from .fixtures import DEFAULT_FIXTURES, FixtureError, arm_names, open_arm, require_private
 from .instruments import measure_outputs, render_measurements
 from .packets import FAMILIES, ROLES, BlindingError, build_run, write_run
@@ -58,7 +58,13 @@ def parser() -> argparse.ArgumentParser:
 
 def _open_arms(fixtures: Path, args: argparse.Namespace) -> list:
     arms_dir = require_private(args.arms_dir, "arms directory") if args.arms_dir else fixtures / "arms"
-    return [open_arm(arms_dir, name) for name in (args.arm or arm_names(arms_dir))]
+    return [open_arm(arms_dir, name) for name in (_once_each(args.arm) or arm_names(arms_dir))]
+
+
+def _once_each(values: list[str]) -> list[str]:
+    """``values`` in the order given, each once: a repeated ``--arm`` would put one output in front of a judge twice
+    under two labels and score that arm twice."""
+    return list(dict.fromkeys(values))
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -68,7 +74,8 @@ def main(argv: list[str] | None = None) -> int:
         rows = load_rows(args.rows_file)
         if args.command == "packets":
             run = build_run(select_rows(rows, args.row), _open_arms(fixtures, args),
-                            families=tuple(args.family) or FAMILIES, roles=tuple(args.role) or ROLES,
+                            families=tuple(_once_each(args.family)) or FAMILIES,
+                            roles=tuple(_once_each(args.role)) or ROLES,
                             seed=args.seed)
             run_dir = require_private(fixtures / "judging" / args.run, "judging run")
             write_run(run, run_dir)
@@ -89,7 +96,7 @@ def main(argv: list[str] | None = None) -> int:
                 out = require_private(args.out, "instruments report")
                 out.write_text(json.dumps(report, ensure_ascii=False, indent=1), encoding="utf-8")
             sys.stdout.write(render_measurements(report))
-    except (RowError, FixtureError, BlindingError, AnswerError, FileNotFoundError) as exc:
+    except (RowError, FixtureError, BlindingError, AnswerError, PhraseError, FileNotFoundError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
     return 0
