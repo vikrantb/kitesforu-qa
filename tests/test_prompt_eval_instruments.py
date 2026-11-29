@@ -1,32 +1,51 @@
 """The $0 instruments measure length against budget, copied template phrases and names the material lacks."""
 
+import dataclasses
+
 import pytest
 from synthetic_eval_fixtures import write_material, write_output
 
 from kitesforu_qa.prompt_eval.copied_phrases import count_copied_phrases, load_phrases, normalise
 from kitesforu_qa.prompt_eval.fixtures import open_arm
 from kitesforu_qa.prompt_eval.instruments import measure_outputs, render_measurements
-from kitesforu_qa.prompt_eval.length_budget import measure_length, target_words, word_count
-from kitesforu_qa.prompt_eval.rows import load_rows, select_rows
+from kitesforu_qa.prompt_eval.length_budget import (
+    WordBudget,
+    measure_length,
+    word_budget,
+    word_count,
+)
+from kitesforu_qa.prompt_eval.rows import Length, load_rows, select_rows
 from kitesforu_qa.prompt_eval.unsourced_names import unsourced_names
 
 ROWS = {r.id: r for r in load_rows()}
 PHRASES = load_phrases()
 
 
-def test_the_budget_follows_the_workers_pace_for_a_short_an_episode_and_a_writeup():
-    assert target_words(ROWS["short-ai-next-word"]) == round(0.6 * 165)     # born-short pace
-    assert target_words(ROWS["short-vaccine-duo"]) == 80                     # a 16:9 minute is an episode
-    assert target_words(ROWS["long-duo-ai-explainer"]) == 15 * 80
-    assert target_words(ROWS["writeup-linkedin"]) == 250
+def test_the_budget_is_the_workers_own_for_a_short_an_episode_and_a_writeup():
+    """The workers' compute_word_budget numbers for these rows (re-derived under the workers interpreter by
+    test_prompt_eval_length_matches_the_workers.py): fallback pace, default planned non-speech, ±10% short band."""
+    assert word_budget(ROWS["short-ai-next-word"]) == WordBudget(79, 71, 87)        # 36 s born-short
+    assert word_budget(ROWS["short-ai-agents"]) == WordBudget(115, 104, 127)        # 60 s born-short
+    assert word_budget(ROWS["short-vaccine-duo"]) == WordBudget(109, 93, 125)       # a 16:9 minute is an episode
+    assert word_budget(ROWS["long-duo-ai-explainer"]) == WordBudget(1827, 1553, 2101)
+    assert word_budget(ROWS["writeup-linkedin"]) == WordBudget(250, 212, 288)
 
 
-def test_length_is_measured_against_the_budget_with_the_15_percent_band():
+def test_length_is_inside_only_between_the_workers_floor_and_ceiling():
     row = ROWS["writeup-linkedin"]
     assert measure_length(row, "word " * 250).inside_band
-    assert measure_length(row, "word " * 287).inside_band and not measure_length(row, "word " * 288).inside_band
-    assert measure_length(row, "word " * 213).inside_band and not measure_length(row, "word " * 212).inside_band
+    assert measure_length(row, "word " * 288).inside_band and not measure_length(row, "word " * 289).inside_band
+    assert measure_length(row, "word " * 212).inside_band and not measure_length(row, "word " * 211).inside_band
     assert measure_length(row, "word " * 100).ratio == 0.4
+    short = ROWS["short-ai-next-word"]                                       # ±10%, not ±15%
+    assert measure_length(short, "word " * 87).inside_band and not measure_length(short, "word " * 88).inside_band
+    assert measure_length(short, "word " * 71).inside_band and not measure_length(short, "word " * 70).inside_band
+
+
+def test_a_row_whose_length_has_no_planned_non_speech_is_refused():
+    row = dataclasses.replace(ROWS["long-debate"], length=Length(seconds=420))
+    with pytest.raises(ValueError, match="no planned non-speech for a 420 s ask"):
+        word_budget(row)
 
 
 def test_words_are_counted_in_a_script_without_letter_case():
@@ -77,7 +96,7 @@ def test_the_instruments_run_over_every_output_and_report_the_n(tmp_path):
     write_output(fixtures, "arm-one", "long-solo-documentary", "1",
                  [("Narrator", "Here's the thing: in 1928 Alexander Fleming came back to London."),
                   ("Narrator", "His assistant, young Tom Briggs, had left a window open.")])
-    write_output(fixtures, "arm-one", "long-solo-documentary", "2", [("Narrator", "word " * 800)])
+    write_output(fixtures, "arm-one", "long-solo-documentary", "2", [("Narrator", "word " * 1214)])
     write_output(fixtures, "arm-one", "long-debate", "1", [("Host1", "Picture this. Picture this."), ("Host2", "ok")])
     rows = select_rows(load_rows(), ["long-solo-documentary", "long-debate"])
     report = measure_outputs(rows, [open_arm(fixtures / "arms", "arm-one")], fixtures, PHRASES)
@@ -87,7 +106,8 @@ def test_the_instruments_run_over_every_output_and_report_the_n(tmp_path):
     assert first["copied_phrases"] == {"total": 1, "by_phrase": {"here's the thing": 1}}
     assert first["material_files"] == ["research.md"]
     second = next(o for o in report["outputs"] if o["sample"] == "2")
-    assert second["words"] == 800 and second["inside_band"] and second["length_ratio"] == 1.0
+    assert second["words"] == 1214 and second["inside_band"] and second["length_ratio"] == 1.0
+    assert second["band"] == [1032, 1396]
     summary = report["by_arm"]["arm-one"]
     assert summary["n_outputs"] == 3 and summary["rows"] == 2 and summary["copied_phrases_total"] == 3
     assert summary["outputs_measured_without_frozen_material"] == 1

@@ -156,6 +156,20 @@ def test_the_verdict_is_the_worse_of_the_two_surfaces(gate, monkeypatch, tmp_pat
     assert len(out["issues"]) == len(surfaces["watch"]["issues"]) + len(surfaces["captioned"]["issues"])
 
 
+def test_a_video_whose_master_says_words_its_script_never_had_is_reviewed(gate, monkeypatch, tmp_path, videos):
+    """Both surfaces clean (the control above passes them), and the producer's pronunciation check heard 13 words the
+    script does not have: the video job is reviewed for the master, not passed on its frames."""
+    doc = _doc(video_url=_WATCH, video_burned_url=_BURNED)
+    doc["stages"] = {"job-audio": {"qa": {"pronunciation": {"enabled": True, "skipped": False, "insertions": 13,
+                                                            "word_count_reference": 62}}}}
+    out, _ = _run(gate, monkeypatch, tmp_path, doc, {_WATCH: videos["clean"], _BURNED: videos["captioned_clean"]})
+    assert (out["surfaces"]["watch"]["verdict"], out["surfaces"]["captioned"]["verdict"]) == (
+        "PASS_DETERMINISTIC", "PASS_DETERMINISTIC"), out["issues"]
+    assert out["verdict"] == "REVIEW", out["issues"]
+    spoken = [i for i in out["issues"] if i["msg"].startswith("SPOKEN, NOT WRITTEN")]
+    assert [(i["sev"], i["surface"]) for i in spoken] == [("MAJOR", "job")], out["issues"]
+
+
 # ---- the captioned file that should exist and does not --------------------------------------------------------
 
 @pytest.mark.parametrize("burn,clip_url", [

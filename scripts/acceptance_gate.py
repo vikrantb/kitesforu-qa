@@ -622,11 +622,30 @@ def _spoken_not_written_issues(d: dict[str, Any]) -> list[dict[str, str]]:
         inserted, reference = int(pron.get("insertions") or 0), int(pron.get("word_count_reference") or 0)
     except (TypeError, ValueError):
         return []
+    # The check counts a number the script writes in digits, heard spelled out, as insertions: the script's own words.
+    spelled = _spelled_number_insertions(d, pron)
+    inserted -= spelled
     if reference <= 0 or inserted < SPOKEN_EXTRA_MIN_WORDS or inserted / reference < SPOKEN_EXTRA_MIN_SHARE:
         return []
+    numbers = f" ({spelled} more were numbers the script writes in digits, spelled out)" if spelled else ""
     return [{"sev": "MAJOR", "surface": "job", "msg": (
         f"SPOKEN, NOT WRITTEN: the master says {inserted} words its script does not ({inserted / reference:.0%} of "
-        f"{reference}), as the pronunciation check heard them; no caption shows them and no fact check read them")}]
+        f"{reference}){numbers}, as the pronunciation check heard them; no caption shows them and no fact check "
+        "read them")}]
+
+
+def _spelled_number_insertions(d: dict[str, Any], pron: dict[str, Any]) -> int:
+    """The check's insertions that are a digit-written number of the script heard spelled out, from its stored
+    transcript against the script's turns written as the producer's reference (``_transcript``); 0 when either is
+    missing."""
+    from kitesforu_qa.harness import Artifact
+    from kitesforu_qa.number_spelling import spelled_number_insertions
+
+    heard = pron.get("transcript")
+    script = _transcript(Artifact.from_doc(d))["text"]
+    if not isinstance(heard, str) or not heard.strip() or not script.strip():
+        return 0
+    return spelled_number_insertions(script, heard)
 
 
 def _length_issues(duration: float, asked_s: float | None) -> list[dict[str, str]]:
