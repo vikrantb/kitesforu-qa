@@ -109,13 +109,8 @@ print(CliRunner().invoke(kqa.cli, ["e2e", "--topic", "t", "--api-key", "dummy",
 
 
 def test_kqa_e2e_grades_a_held_episode_instead_of_failing_it():
-    """Run in the interpreter that has kqa's own dependencies (``click``). This test venv does not,
-    which is also why tests/test_verify_live.py's CLI tests fail on main."""
-    import shutil
-    py = shutil.which("python3")
-    if py is None or subprocess.run([py, "-c", "import click"], capture_output=True).returncode != 0:
-        pytest.skip("click, a declared kqa dependency, is not installed for python3: SKIPPED, not passed")
-    r = subprocess.run([py, "-W", "ignore", "-c", _KQA_E2E_WITH_A_FAKE_CLIENT, str(QA / "src")],
+    """Run in the suite's own interpreter (scripts/run-suite.sh), which holds kqa's declared dependencies."""
+    r = subprocess.run([sys.executable, "-W", "ignore", "-c", _KQA_E2E_WITH_A_FAKE_CLIENT, str(QA / "src")],
                        capture_output=True, text=True, timeout=120)
     out = r.stdout
     assert "Job failed" not in out, (out, r.stderr[-500:])
