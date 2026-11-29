@@ -1,6 +1,6 @@
 """Runs the $0 deterministic instruments over every arm's outputs, beside the judges, as measurements.
 
-Three instruments: length against the row's word budget, copied-template phrase count, and capitalised names the
+Three instruments: length against the word budget the workers hand the row's author, copied-template phrase count, and capitalised names the
 material never mentions. None of them passes or fails anything; they say what the judges' scores do not.
 """
 from __future__ import annotations
@@ -29,6 +29,7 @@ def measure_outputs(rows: list[EvalRow], arms: list[Arm], fixtures: Path, phrase
                 measured.append({
                     "arm": arm.name, "row": row.id, "sample": output.sample,
                     "words": length.words, "target_words": length.target_words,
+                    "band": [length.budget.floor, length.budget.ceiling],
                     "length_ratio": round(length.ratio, 3), "inside_band": length.inside_band,
                     "copied_phrases": {"total": sum(copied.values()), "by_phrase": dict(sorted(copied.items()))},
                     "unsourced_names": names,
@@ -56,7 +57,7 @@ def render_measurements(report: dict) -> str:
     out = [f"outputs measured n={report['n_outputs']} (measurements, not gates)"]
     for arm, s in report["by_arm"].items():
         out.append(f"  {arm:<28} n={s['n_outputs']} over {s['rows']} rows | length ratio {s['mean_length_ratio']:.2f} "
-                   f"(inside ±15%: {s['inside_band']}) | copied phrases {s['copied_phrases_total']} | "
+                   f"(inside the workers' band: {s['inside_band']}) | copied phrases {s['copied_phrases_total']} | "
                    f"unsourced names {s['unsourced_names_total']}")
         if s["outputs_measured_without_frozen_material"]:
             out.append(f"    {s['outputs_measured_without_frozen_material']} output(s) had no frozen research or "

@@ -80,9 +80,12 @@ counted. Two samples per row is small n, and every report says the n.
 python -m kitesforu_qa.prompt_eval instruments --arm brief-luna --out ~/kfu-work/evals/prompt-eval-set/measures.json
 ```
 
-- **Length against budget**: words against the row's target at the workers' pace (165 wpm born-short, 80 wpm
-  episode, a writeup's word target), with the ±15% band. No intro/outro subtraction, so an episode target reads
-  a little high.
+- **Length against budget**: words against the floor and ceiling the workers hand the row's author
+  (`compute_word_budget` at the fallback pace of 128 wpm, a born-short at 128 × 165/157 with a ±10% band, an episode
+  ±15%, minus the non-speech the workers plan when no job config is known). A writeup is measured against its word
+  target ±15%. `tests/test_prompt_eval_length_matches_the_workers.py` re-derives every row from the workers' own
+  code and fails when the two disagree. A job that opts into an intro or a music bed carries more non-speech, so its
+  real target is a few words lower.
 - **Copied-template phrases**: counts of `copied_phrases.yaml`, seeded from the 2026-11-26 census.
 - **Unsourced names**: capitalised names whose words the material (request plus frozen snapshots) never mentions.
   A simple capitalised-word diff, not NER: it also counts places and brands, misses a name that starts a sentence
