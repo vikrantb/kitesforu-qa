@@ -107,3 +107,8 @@ def test_without_a_transcript_the_count_is_read_as_stored(gate):
 def test_number_words_beyond_what_the_digits_spell_are_still_a_major(gate, transcript, insertions):
     issues = gate._spoken_not_written_issues(_digits_doc(transcript, insertions=insertions))
     assert [i["sev"] for i in issues] == ["MAJOR"], issues
+
+
+@pytest.mark.parametrize("reference, flagged", [(125, True), (126, False)])
+def test_the_share_floor_is_four_percent_of_the_script(gate, reference, flagged):
+    assert bool(gate._spoken_not_written_issues(_doc(insertions=5, word_count_reference=reference))) is flagged

@@ -36,24 +36,35 @@ class CopiedPhrase:
     source: str
 
 
+class PhraseError(ValueError):
+    """The copied-phrase file cannot be read as a phrase list."""
+
+
 def load_phrases(path: Path = DEFAULT_PHRASES_FILE) -> list[CopiedPhrase]:
-    doc = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+    try:
+        doc = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+    except yaml.YAMLError as exc:
+        raise PhraseError(f"{path}: not YAML: {exc}") from exc
     entries = doc.get("phrases") if isinstance(doc, dict) else None
     if not isinstance(entries, list) or not entries:
-        raise ValueError(f"{path}: expected {{phrases: [...]}}")
+        raise PhraseError(f"{path}: expected {{phrases: [...]}}")
     phrases = []
     for entry in entries:
         if not isinstance(entry, dict) or not isinstance(entry.get("source"), str):
-            raise ValueError(f"{path}: every phrase needs a source; got {entry!r}")
+            raise PhraseError(f"{path}: every phrase needs a source; got {entry!r}")
         if isinstance(entry.get("text"), str) == isinstance(entry.get("pattern"), str):
-            raise ValueError(f"{path}: give a phrase exactly one of text or pattern; got {entry!r}")
-        if "text" in entry:
+            raise PhraseError(f"{path}: give a phrase exactly one of text or pattern; got {entry!r}")
+        if isinstance(entry.get("text"), str):
             literal = normalise(entry["text"]).strip()
             start = r"(?<!\w)" if literal[:1].isalnum() else ""
             end = r"(?!\w)" if literal[-1:].isalnum() else ""
             phrases.append(CopiedPhrase(literal, re.compile(start + re.escape(literal) + end), entry["source"]))
         else:
-            phrases.append(CopiedPhrase(entry["pattern"], re.compile(entry["pattern"]), entry["source"]))
+            try:
+                regex = re.compile(entry["pattern"])
+            except re.error as exc:
+                raise PhraseError(f"{path}: pattern {entry['pattern']!r} is not a regular expression: {exc}") from exc
+            phrases.append(CopiedPhrase(entry["pattern"], regex, entry["source"]))
     return phrases
 
 

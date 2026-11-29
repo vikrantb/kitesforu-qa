@@ -122,3 +122,24 @@ def test_a_rows_text_preferences_count_as_material(tmp_path, row_id):
     report = measure_outputs(select_rows(load_rows(), [row_id]), [open_arm(fixtures / "arms", "arm-one")],
                              fixtures, PHRASES)
     assert report["outputs"][0]["unsourced_names"] == []
+
+
+def test_a_null_text_beside_a_pattern_is_a_pattern_phrase(tmp_path):
+    path = tmp_path / "phrases.yaml"
+    path.write_text("phrases:\n  - {text: null, pattern: 'x+', source: s}\n")
+    (phrase,) = load_phrases(path)
+    assert phrase.name == "x+" and phrase.regex.pattern == "x+"
+
+
+@pytest.mark.parametrize("body", [
+    "phrases:\n  - {text: null, pattern: null, source: s}\n",
+    "phrases:\n  - {pattern: '(unclosed', source: s}\n",
+    "phrases: [\n",
+])
+def test_a_phrase_file_that_cannot_be_read_raises_a_phrase_error(tmp_path, body):
+    from kitesforu_qa.prompt_eval.copied_phrases import PhraseError
+
+    path = tmp_path / "phrases.yaml"
+    path.write_text(body)
+    with pytest.raises(PhraseError):
+        load_phrases(path)
