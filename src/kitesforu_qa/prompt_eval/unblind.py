@@ -56,6 +56,16 @@ def _check_labels(packet_id: str, entries: object, labels: set[str]) -> dict[str
     return by_label
 
 
+def true_or_false(value: object) -> bool | None:
+    """A judge's yes/no: a JSON boolean, or the word ``true`` or ``false`` that the answer shape shows
+    (``packets.ANSWER_SHAPE``); None for anything else."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        return {"true": True, "false": False}.get(value.strip().lower())
+    return None
+
+
 def unblind_answers(key: dict, answers: list[dict]) -> tuple[list[Judgement], list[dict], set[str]]:
     """The verdict judgements, the defect reports, and the answered packet ids. Refuses any malformed answer."""
     judgements: list[Judgement] = []
@@ -76,14 +86,15 @@ def unblind_answers(key: dict, answers: list[dict]) -> tuple[list[Judgement], li
                 ranking = answer.get("ranking")
                 if not isinstance(ranking, list) or sorted(map(str, ranking)) != sorted(labels):
                     raise AnswerError(f"{packet_id}: ranking must list every label once")
-                if not all(isinstance(per_output[label].get("keep_listening"), bool) for label in labels):
+                kept = {label: true_or_false(per_output[label].get("keep_listening")) for label in labels}
+                if any(k is None for k in kept.values()):
                     raise AnswerError(f"{packet_id}: keep_listening must be true or false for every label")
                 last = len(ranking) - 1
                 for position, label in enumerate(ranking):
                     source = labels[label]
                     judgements.append(Judgement(row=entry["row"], arm=source["arm"], sample=source["sample"],
                                                 family=entry["family"], rank=position / last,
-                                                keep_listening=per_output[label]["keep_listening"]))
+                                                keep_listening=kept[label]))
             for label, item in per_output.items():
                 found = item.get("defects") or []
                 if not isinstance(found, list):

@@ -12,6 +12,7 @@ Keep:         x 4/4 | y1 2/2, y2 1/2 -> 3/4, spread .5 | z 0/4 -> keep band .5
 
 import pytest
 
+from kitesforu_qa.prompt_eval.packets import ANSWER_SHAPE, VERDICT
 from kitesforu_qa.prompt_eval.unblind import AnswerError, build_report, render_report
 
 LABELS = {"Script A": ("x", "1"), "Script B": ("x", "2"), "Script C": ("y", "1"),
@@ -122,3 +123,13 @@ def test_a_malformed_answer_is_refused_not_dropped(broken, refusal):
 def test_a_packet_answered_twice_is_refused():
     with pytest.raises(AnswerError, match="answered twice"):
         build_report(KEY, [PASS_A, PASS_A])
+
+
+def test_every_keep_listening_word_the_answer_shape_shows_is_unblinded():
+    """A judge that answers in the words the shape shows is scored, not refused: one refused answer refuses the run."""
+    shown = ANSWER_SHAPE[VERDICT]["per_output"][0]["keep_listening"].split(" or ")
+    assert shown == ["true", "false"]
+    for word in shown + [w.upper() for w in shown]:
+        answer = {**PASS_A, "per_output": [{**o, "keep_listening": word} for o in PASS_A["per_output"]]}
+        x = build_report(KEY, [answer, PASS_B])["rows"]["row-1"]["arms"]["x"]
+        assert x["keep_listening"] == ("4/4" if word.lower() == "true" else "2/4"), word
