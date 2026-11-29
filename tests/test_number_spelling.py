@@ -1,6 +1,12 @@
 """Only a number the reference writes in digits, heard spelled out, is taken out of the insertions. Synthetic text."""
 
-from kitesforu_qa.number_spelling import normalised_words, spelled_number_insertions
+import pytest
+
+from kitesforu_qa.number_spelling import (
+    normalised_words,
+    spelled_number_insertions,
+    spoken_word_count,
+)
 
 
 def test_a_digit_written_number_heard_spelled_out_is_counted_past_its_one_substitution():
@@ -25,3 +31,26 @@ def test_never_more_than_the_stretch_inserted():
 
 def test_words_are_normalised_as_the_producer_normalises_them():
     assert normalised_words("Twenty-two people — don't, 1,234!") == ["twenty", "two", "people", "don't", "1234"]
+
+
+@pytest.mark.parametrize("written, words", [("1,234", 7), ("1.5%", 4), ("$5", 2), ("21st", 2), ("2026", 5), ("42%", 3),
+                                            ("1998", 7), ("007", 3), ("100", 3), ("105", 4), ("3,500", 4)])
+def test_a_written_number_gives_back_at_most_its_longest_reading(written, words):
+    assert spoken_word_count(written) == words
+
+
+def test_number_words_past_the_digits_longest_reading_still_count():
+    assert spelled_number_insertions("Up 5% today.", "Up five percent, and twenty two more today.") == 1
+    # "2026" reads at most "two thousand and twenty six": 5 words, so 4 come back and the other 2 still count.
+    assert spelled_number_insertions("In 2026 we won.", "In twenty twenty six, or maybe twenty twenty five, we won.") == 4
+
+
+def test_a_digit_that_is_not_ascii_is_read_and_a_superscript_is_not_a_number():
+    assert spoken_word_count("४२") == 2
+    assert spoken_word_count("m²") == 1 and spoken_word_count("10⁴") == 3
+    assert spelled_number_insertions("Area 5m² today.", "Area five metres squared today.") == 0
+
+
+def test_a_number_said_three_times_gives_back_one_reading():
+    said = "one thousand two hundred thirty four, " * 3
+    assert spelled_number_insertions("They lent 1,234 books.", f"They lent {said}books.") == 6

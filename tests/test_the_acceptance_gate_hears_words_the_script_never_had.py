@@ -71,6 +71,14 @@ SAID_WITH_A_CLAUSE = SAID_EXACTLY.replace(
     "on the year before.", "on the year before, and nobody knows why the mayor stayed silent about it all.")
 
 
+# A TTS loop that says "1,234" three times (28 insertions), and years nobody wrote beside "2026" (26 insertions).
+SAID_THE_NUMBER_THREE_TIMES = SAID_EXACTLY.replace(
+    "one thousand two hundred thirty four books", ", ".join(["one thousand two hundred thirty four"] * 3) + " books")
+SAID_INVENTED_YEARS = SAID_EXACTLY.replace(
+    "In twenty twenty six the library", "In twenty twenty six, or maybe twenty twenty five, or even twenty twenty four, "
+    "the library")
+
+
 def _digits_doc(transcript: str, insertions: int) -> dict:
     doc = _doc(insertions=insertions, word_count_reference=29, transcript=transcript)
     return {**doc, "outputs": {"script": {"dialogue": DIGITS_TURNS}}}
@@ -92,3 +100,10 @@ def test_without_a_transcript_the_count_is_read_as_stored(gate):
     doc = _digits_doc(SAID_EXACTLY, insertions=16)
     doc["stages"]["job-audio"]["qa"]["pronunciation"].pop("transcript")
     assert [i["sev"] for i in gate._spoken_not_written_issues(doc)] == ["MAJOR"]
+
+
+@pytest.mark.parametrize("transcript, insertions", [(SAID_THE_NUMBER_THREE_TIMES, 28), (SAID_INVENTED_YEARS, 26)],
+                         ids=["number-said-three-times", "invented-years-beside-a-digit"])
+def test_number_words_beyond_what_the_digits_spell_are_still_a_major(gate, transcript, insertions):
+    issues = gate._spoken_not_written_issues(_digits_doc(transcript, insertions=insertions))
+    assert [i["sev"] for i in issues] == ["MAJOR"], issues
