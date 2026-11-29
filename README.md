@@ -317,11 +317,13 @@ The feedback system provides targeted improvements for each stage:
 # Install dev dependencies
 pip install -e ".[dev]"
 
-# Run tests
-pytest
+# Run the suite (the gate): the census and mirror tests import kitesforu-workers, so the suite runs in a venv
+# that holds the workers runtime and qa's own dependencies, against a fresh archive of workers origin/main
+scripts/run-suite.sh --provision   # once, and after the workers requirements change
+scripts/run-suite.sh -n 4
 
 # Run specific test
-pytest tests/test_format.py -v
+scripts/run-suite.sh tests/test_format.py -v
 
 # Type checking
 mypy src/
