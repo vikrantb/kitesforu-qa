@@ -415,6 +415,41 @@ def test_every_body_a_flow_sends_is_one_its_worker_runs(harness, flow_src, flow)
     assert harness.calls() == []
 
 
+def _sent_max_tokens(source: str) -> list:
+    """The ``max_tokens`` every ``call_llm_json(...)`` call in ``source`` sends: a literal, or a name resolved to the
+    literal its enclosing function assigns it (``temperature, max_tokens = 0.7, 4000`` included). A cap that cannot be
+    read is ``None``, so it fails the pin instead of disappearing from it."""
+    import ast
+
+    tree = ast.parse(source)
+    caps = []
+    for func in [n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]:
+        assigned = {}
+        for node in ast.walk(func):
+            if not isinstance(node, ast.Assign):
+                continue
+            for target in node.targets:
+                pairs = (zip(target.elts, node.value.elts)
+                         if isinstance(target, ast.Tuple) and isinstance(node.value, ast.Tuple)
+                         else [(target, node.value)])
+                for name, value in pairs:
+                    if isinstance(name, ast.Name) and isinstance(value, ast.Constant):
+                        assigned[name.id] = value.value
+        for call in [n for n in ast.walk(func) if isinstance(n, ast.Call)]:
+            callee = call.func.attr if isinstance(call.func, ast.Attribute) else getattr(call.func, "id", "")
+            if callee != "call_llm_json":
+                continue
+            for kw in call.keywords:
+                if kw.arg == "max_tokens":
+                    if isinstance(kw.value, ast.Constant):
+                        caps.append(kw.value.value)
+                    elif isinstance(kw.value, ast.Name):
+                        caps.append(assigned.get(kw.value.id))
+                    else:
+                        caps.append(None)
+    return caps
+
+
 def test_the_class_llm_bound_is_the_codes_own():
     """The class's syllabus and quiz calls are priced as gpt-4o with every output capped at 4000 tokens: the model
     each call defaults to and the cap it sends, in course-workers' own call sites, at course-workers' own rates."""
@@ -422,8 +457,8 @@ def test_the_class_llm_bound_is_the_codes_own():
                  "src/workers/stages/class_orchestrator/quiz_generator.py"):
         source = _origin_main_file(COURSE_WORKERS_REPO, path)
         assert re.search(r'^DEFAULT_LLM_MODEL = "gpt-4o"$', source, flags=re.M), path
-        caps = re.findall(r"call_llm_json\((?:[^()]|\([^()]*\))*?max_tokens=(\d+)", source)
-        assert caps and set(caps) == {str(verification_flows.CLASS_CALL_MAX_TOKENS)}, (path, caps)
+        caps = _sent_max_tokens(source)
+        assert caps and set(caps) == {verification_flows.CLASS_CALL_MAX_TOKENS}, (path, caps)
     pricing = _origin_main_file(COURSE_WORKERS_REPO, "src/workers/common/pricing.py")
     found = [re.search(rf'{name} = \{{[^}}]*"gpt-4o": ([\d.]+)', pricing)
              for name in ("_LLM_INPUT_FALLBACK_PER_MILLION", "_LLM_OUTPUT_PER_MILLION")]
@@ -887,3 +922,13 @@ def test_the_cost_changelog_records_the_four_flows():
                    "scripts/create_verification_job.sh",
                    "scripts/verification_flows.py", "medium", "not priced", "Pricing-page implication"):
         assert needle in entry, needle
+
+
+@pytest.mark.parametrize("source, caps", [
+    ("async def f():\n    await call_llm_json(m, max_tokens=4000)\n", [4000]),
+    ("async def f():\n    t, max_tokens = 0.7, 4000\n    await call_llm_json(m, max_tokens=max_tokens)\n", [4000]),
+    ("async def f(n):\n    await call_llm_json(m, max_tokens=n)\n", [None]),
+    ("async def f():\n    await other(m, max_tokens=9)\n", []),
+])
+def test_the_sent_cap_is_read_from_a_literal_or_its_assignment(source, caps):
+    assert _sent_max_tokens(source) == caps
