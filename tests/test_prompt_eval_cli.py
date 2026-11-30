@@ -130,6 +130,24 @@ def test_every_file_the_instruments_read_is_an_error_line_not_a_traceback(tmp_pa
     assert capsys.readouterr().err.startswith("error: ")
 
 
+def test_an_arm_output_or_manifest_that_is_not_utf8_is_an_error_line_not_a_traceback(tmp_path, capsys):
+    """Every arm file the instruments read as JSON: a sample output and the arm's manifest, holding a byte that is not
+    UTF-8, end in one `error:` line and exit 1, as one that is not JSON does."""
+    fixtures = tmp_path / "fixtures"
+    output = write_output(fixtures, "old-arm", "short-octopus-hearts", "1", [("Narrator", "Octopuses have three hearts.")])
+    output.write_bytes(b'{"dialogue": [{"speaker": "Narrator", "text": "caf\xe9"}]}')
+    capsys.readouterr()
+    assert _instruments(fixtures) == 1
+    err = capsys.readouterr().err
+    assert err.startswith("error: ") and "Traceback" not in err, err
+    write_output(fixtures, "old-arm", "short-octopus-hearts", "1", [("Narrator", "Octopuses have three hearts.")])
+    (fixtures / "arms" / "old-arm" / "arm.json").write_bytes(b'{"models": ["caf\xe9"]}')
+    capsys.readouterr()
+    assert _instruments(fixtures) == 1
+    err = capsys.readouterr().err
+    assert err.startswith("error: ") and "Traceback" not in err, err
+
+
 def test_a_judging_key_or_answer_that_cannot_be_read_is_an_error_line(tmp_path, capsys):
     fixtures = tmp_path / "fixtures"
     for arm in ("old-arm", "new-arm"):

@@ -8,7 +8,7 @@ pronunciation check scores its transcript against the script, so each is an inse
 Only what the producer injects is given back:
 
 * a stammer: a turn's OPENING word, heard twice in a row, on a turn the injector may touch (not the Narrator's, six
-  or more words, in a genre it injects into when the record names one). One per run, so a voice that loops the word
+  or more words, in a genre it stammers in when the record names one). One per run, so a voice that loops the word
   still counts the other repeats; a doubled word anywhere else, or one the script does not have there, still counts;
 * a laugh or sigh: a token a recognizer writes for one ("heh" for a laugh, "huh" or "hmm" for a sigh), once per run.
   Hesitations ("um", "uh") are not given back: the producer never injects them.
@@ -27,11 +27,12 @@ from kitesforu_qa.number_spelling import normalised_words
 #: director placed mid-sentence, so they stay beside the laughs.
 LAUGHS_AND_SIGHS = frozenset("heh hehe ha hah haha hahaha ah ahh aah huh hmm mm mmm".split())
 
-#: The genres the producer's injector stammers in (``disfluency_injector._INJECTION_ALLOWED_GENRES``: the fiction
-#: genres plus comedy). A record that names another genre gets no stammer given back.
+#: The genres the producer's injector stammers in (``disfluency_injector._FICTION_GENRES``): only its fiction path
+#: (``_apply_fiction_disfluency``) doubles an opening word. Comedy and standup are injected into, but through the
+#: non-fiction path, which never does. A record that names another genre gets no stammer given back.
 STAMMER_GENRES = frozenset({
     "horror", "psychological_horror", "drama", "mystery", "romance", "thriller", "fiction", "storytelling", "story",
-    "scifi", "sci-fi", "fantasy", "bedtime", "true_crime", "true-crime", "supernatural", "comedy", "standup",
+    "scifi", "sci-fi", "fantasy", "bedtime", "true_crime", "true-crime", "supernatural",
 })
 
 #: The injector leaves a line alone below this many words.
