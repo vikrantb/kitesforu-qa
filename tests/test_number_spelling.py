@@ -64,6 +64,15 @@ def test_a_price_read_as_dollars_and_cents_is_the_scripts_own_words():
     assert spelled_number_insertions(f"Today: {prices}. Done.", f"today {heard} done") == 25
 
 
+@pytest.mark.parametrize("heard, extra", [
+    ("only four ninety nine dollars four ninety nine dollars today", 4),  # said twice in short form: 3 stay counted
+    ("only four point nine nine dollars two today", 4),                   # a stray word after the price stays counted
+    ("only four dollars and ninety nine cents today", 5),                 # the full read is the script's own words
+])
+def test_the_cents_reading_is_given_back_only_when_cents_is_heard(heard, extra):
+    assert spelled_number_insertions("Only $4.99 today.", heard) == extra
+
+
 @pytest.mark.parametrize("written, words", [("$1,999.99", 12), ("€2.50", 5), ("4.99", 4), ("$1.5", 4)])
 def test_only_money_with_two_decimals_has_a_cents_reading(written, words):
     assert spoken_word_count(written) == words

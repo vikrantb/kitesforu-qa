@@ -86,6 +86,9 @@ def test_an_arm_family_or_role_named_twice_is_judged_once(tmp_path):
     for packet in key["packets"].values():
         assert sorted(label["arm"] for label in packet["labels"].values()) == ["new-arm", "old-arm"]
     assert {(p["family"], p["role"]) for p in key["packets"].values()} == {("openai", "verdict")}
+    assert key["families"] == ["openai"] and key["roles"] == ["verdict"]
+    judged = [(p["family"], p["role"], p["order"]) for p in key["packets"].values()]
+    assert len(judged) == len(set(judged)) == 2, "a family or role named twice was judged twice"
 
 
 def test_a_phrase_file_that_cannot_be_read_is_an_error_line_not_a_traceback(tmp_path, capsys):

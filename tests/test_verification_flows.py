@@ -416,37 +416,62 @@ def test_every_body_a_flow_sends_is_one_its_worker_runs(harness, flow_src, flow)
 
 
 def _sent_max_tokens(source: str) -> list:
-    """The ``max_tokens`` every ``call_llm_json(...)`` call in ``source`` sends: a literal, or a name resolved to the
-    literal its enclosing function assigns it (``temperature, max_tokens = 0.7, 4000`` included). A cap that cannot be
-    read is ``None``, so it fails the pin instead of disappearing from it."""
+    """The ``max_tokens`` every ``call_llm_json(...)`` call in ``source`` sends: a literal, or a name resolved to every
+    literal its own scope assigns it (``temperature, max_tokens = 0.7, 4000`` included), in source order. A cap that
+    cannot be read is ``None``, so it fails the pin instead of disappearing from it: a name with no assignment, or one
+    also assigned something other than a literal (``max_tokens = budget(x)``, ``max_tokens *= 2``)."""
     import ast
 
+    unreadable = object()
     tree = ast.parse(source)
+
+    def own_nodes(scope):
+        """The nodes of ``scope`` in source order, nested function and class bodies left to their own scope."""
+        found, stack = [], list(ast.iter_child_nodes(scope))
+        while stack:
+            node = stack.pop()
+            found.append(node)
+            if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                stack.extend(ast.iter_child_nodes(node))
+        return sorted(found, key=lambda n: (getattr(n, "lineno", 0), getattr(n, "col_offset", 0)))
+
     caps = []
-    for func in [n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]:
-        assigned = {}
-        for node in ast.walk(func):
-            if not isinstance(node, ast.Assign):
-                continue
-            for target in node.targets:
-                pairs = (zip(target.elts, node.value.elts)
-                         if isinstance(target, ast.Tuple) and isinstance(node.value, ast.Tuple)
-                         else [(target, node.value)])
-                for name, value in pairs:
-                    if isinstance(name, ast.Name) and isinstance(value, ast.Constant):
-                        assigned[name.id] = value.value
-        for call in [n for n in ast.walk(func) if isinstance(n, ast.Call)]:
+    scopes = [tree] + [n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))]
+    for scope in scopes:
+        nodes = own_nodes(scope)
+        assigned: dict = {}
+        for node in nodes:
+            if isinstance(node, ast.Assign):
+                for target in node.targets:
+                    if isinstance(target, ast.Tuple) and isinstance(node.value, ast.Tuple):
+                        pairs = list(zip(target.elts, node.value.elts))
+                    elif isinstance(target, ast.Tuple):
+                        pairs = [(elt, None) for elt in target.elts]
+                    else:
+                        pairs = [(target, node.value)]
+                    for name, value in pairs:
+                        if isinstance(name, ast.Name):
+                            literal = value.value if isinstance(value, ast.Constant) else unreadable
+                            assigned.setdefault(name.id, []).append(literal)
+            elif isinstance(node, ast.AugAssign) and isinstance(node.target, ast.Name):
+                assigned.setdefault(node.target.id, []).append(unreadable)
+            elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.value is not None:
+                literal = node.value.value if isinstance(node.value, ast.Constant) else unreadable
+                assigned.setdefault(node.target.id, []).append(literal)
+        for call in [n for n in nodes if isinstance(n, ast.Call)]:
             callee = call.func.attr if isinstance(call.func, ast.Attribute) else getattr(call.func, "id", "")
             if callee != "call_llm_json":
                 continue
             for kw in call.keywords:
-                if kw.arg == "max_tokens":
-                    if isinstance(kw.value, ast.Constant):
-                        caps.append(kw.value.value)
-                    elif isinstance(kw.value, ast.Name):
-                        caps.append(assigned.get(kw.value.id))
-                    else:
-                        caps.append(None)
+                if kw.arg != "max_tokens":
+                    continue
+                if isinstance(kw.value, ast.Constant):
+                    caps.append(kw.value.value)
+                elif isinstance(kw.value, ast.Name):
+                    values = assigned.get(kw.value.id) or [unreadable]
+                    caps.extend(None if v is unreadable else v for v in dict.fromkeys(values))
+                else:
+                    caps.append(None)
     return caps
 
 
@@ -929,6 +954,15 @@ def test_the_cost_changelog_records_the_four_flows():
     ("async def f():\n    t, max_tokens = 0.7, 4000\n    await call_llm_json(m, max_tokens=max_tokens)\n", [4000]),
     ("async def f(n):\n    await call_llm_json(m, max_tokens=n)\n", [None]),
     ("async def f():\n    await other(m, max_tokens=9)\n", []),
+    ("async def f(x):\n    max_tokens = 4000\n    if x:\n        max_tokens = budget(x)\n"
+     "    await call_llm_json(m, max_tokens=max_tokens)\n", [4000, None]),
+    ("async def f(x):\n    max_tokens = 8000\n    if x:\n        max_tokens = 4000\n"
+     "    await call_llm_json(m, max_tokens=max_tokens)\n", [8000, 4000]),
+    ("async def f():\n    max_tokens = 4000\n    max_tokens *= 2\n    await call_llm_json(m, max_tokens=max_tokens)\n",
+     [4000, None]),
+    ("async def f(n):\n    def g():\n        max_tokens = 4000\n    await call_llm_json(m, max_tokens=max_tokens)\n",
+     [None]),
+    ("max_tokens = 8000\ncall_llm_json(m, max_tokens=max_tokens)\n", [8000]),
 ])
 def test_the_sent_cap_is_read_from_a_literal_or_its_assignment(source, caps):
     assert _sent_max_tokens(source) == caps
