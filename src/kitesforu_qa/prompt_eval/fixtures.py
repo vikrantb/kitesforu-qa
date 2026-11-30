@@ -156,6 +156,9 @@ def read_material(fixtures: Path, row: EvalRow) -> tuple[str, list[str]]:
     for name in MATERIAL_FILES:
         path = Path(fixtures) / "rows" / row.id / name
         if path.is_file():
-            parts.append(path.read_text(encoding="utf-8"))
+            try:
+                parts.append(path.read_text(encoding="utf-8"))
+            except (OSError, UnicodeDecodeError) as exc:
+                raise FixtureError(f"{path}: not a readable text file ({exc})") from exc
             found.append(name)
     return "\n\n".join(parts), found

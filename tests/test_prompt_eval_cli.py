@@ -99,3 +99,49 @@ def test_a_phrase_file_that_cannot_be_read_is_an_error_line_not_a_traceback(tmp_
     assert main(["instruments", "--fixtures", str(fixtures), "--row", "short-octopus-hearts",
                  "--phrases", str(phrases)]) == 1
     assert capsys.readouterr().err.startswith("error: ")
+
+
+def _instruments(fixtures, *extra):
+    return main(["instruments", "--fixtures", str(fixtures), "--row", "short-octopus-hearts", *extra])
+
+
+def test_every_file_the_instruments_read_is_an_error_line_not_a_traceback(tmp_path, capsys):
+    """A rows file that is not YAML or is a directory, a phrases path that is a directory or not UTF-8, and a row's
+    material file that is not UTF-8 each end in one `error:` line and exit 1."""
+    fixtures = tmp_path / "fixtures"
+    write_output(fixtures, "old-arm", "short-octopus-hearts", "1", [("Narrator", "Octopuses have three hearts.")])
+    bad_yaml = tmp_path / "rows.yaml"
+    bad_yaml.write_text("rows: [")
+    not_utf8 = tmp_path / "phrases.yaml"
+    not_utf8.write_bytes(b"phrases:\n  - {text: caf\xe9, source: s}\n")
+    cases = [("--rows-file", str(bad_yaml)), ("--rows-file", str(tmp_path)), ("--phrases", str(tmp_path)),
+             ("--phrases", str(not_utf8))]
+    for flag, value in cases:
+        capsys.readouterr()
+        assert _instruments(fixtures, flag, value) == 1, (flag, value)
+        err = capsys.readouterr().err
+        assert err.startswith("error: ") and "Traceback" not in err, (flag, value, err)
+    material = fixtures / "rows" / "short-octopus-hearts"
+    material.mkdir(parents=True, exist_ok=True)
+    from kitesforu_qa.prompt_eval.fixtures import MATERIAL_FILES
+    (material / MATERIAL_FILES[0]).write_bytes(b"\xff\xfe not utf-8")
+    capsys.readouterr()
+    assert _instruments(fixtures) == 1
+    assert capsys.readouterr().err.startswith("error: ")
+
+
+def test_a_judging_key_or_answer_that_cannot_be_read_is_an_error_line(tmp_path, capsys):
+    fixtures = tmp_path / "fixtures"
+    for arm in ("old-arm", "new-arm"):
+        write_output(fixtures, arm, "fiction-bedtime-monologue", "1", [("Narrator", f"The otter yawned ({arm}).")])
+    assert main(["packets", "--fixtures", str(fixtures), "--run", "r1", "--row", "fiction-bedtime-monologue",
+                 "--family", "openai", "--role", "verdict"]) == 0
+    run_dir = fixtures / "judging" / "r1"
+    (run_dir / "answers" / "x.json").write_bytes(b"\xff not utf-8")
+    capsys.readouterr()
+    assert main(["unblind", "--fixtures", str(fixtures), "--run", "r1"]) == 1
+    assert capsys.readouterr().err.startswith("error: x.json: not a readable file")
+    (run_dir / "answers" / "x.json").unlink()
+    (run_dir / "key.json").write_text("{not json")
+    assert main(["unblind", "--fixtures", str(fixtures), "--run", "r1"]) == 1
+    assert "not a readable judging key" in capsys.readouterr().err

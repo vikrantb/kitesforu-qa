@@ -45,6 +45,8 @@ def load_phrases(path: Path = DEFAULT_PHRASES_FILE) -> list[CopiedPhrase]:
         doc = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
     except yaml.YAMLError as exc:
         raise PhraseError(f"{path}: not YAML: {exc}") from exc
+    except (OSError, UnicodeDecodeError) as exc:
+        raise PhraseError(f"{path}: not a readable file ({exc})") from exc
     entries = doc.get("phrases") if isinstance(doc, dict) else None
     if not isinstance(entries, list) or not entries:
         raise PhraseError(f"{path}: expected {{phrases: [...]}}")
