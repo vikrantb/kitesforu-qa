@@ -624,13 +624,18 @@ def _spoken_not_written_issues(d: dict[str, Any]) -> list[dict[str, str]]:
         return []
     # The check counts a number the script writes in digits, heard spelled out, as insertions: the script's own words.
     spelled = _spelled_number_insertions(d, pron)
-    inserted -= spelled
+    # It also counts the producer's own delivery: a stammer it injected, a laugh or sigh it directed. No word invented.
+    delivered = _delivery_insertions(d, pron)
+    inserted -= spelled + delivered
     if reference <= 0 or inserted < SPOKEN_EXTRA_MIN_WORDS or inserted / reference < SPOKEN_EXTRA_MIN_SHARE:
         return []
-    numbers = f" ({spelled} more were numbers the script writes in digits, spelled out)" if spelled else ""
+    given_back = [f"{spelled} more were numbers the script writes in digits, spelled out"] if spelled else []
+    if delivered:
+        given_back.append(f"{delivered} more were the producer's own stammers and vocalised laughs or sighs")
+    aside = f" ({'; '.join(given_back)})" if given_back else ""
     return [{"sev": "MAJOR", "surface": "job", "msg": (
         f"SPOKEN, NOT WRITTEN: the master says {inserted} words its script does not ({inserted / reference:.0%} of "
-        f"{reference}){numbers}, as the pronunciation check heard them; no caption shows them and no fact check "
+        f"{reference}){aside}, as the pronunciation check heard them; no caption shows them and no fact check "
         "read them")}]
 
 
@@ -646,6 +651,20 @@ def _spelled_number_insertions(d: dict[str, Any], pron: dict[str, Any]) -> int:
     if not isinstance(heard, str) or not heard.strip() or not script.strip():
         return 0
     return spelled_number_insertions(script, heard)
+
+
+def _delivery_insertions(d: dict[str, Any], pron: dict[str, Any]) -> int:
+    """The check's insertions that are the producer's delivery (``delivery_insertions``), from its stored transcript
+    against the script's turn text with no speaker labels, the reference the producer scores against; 0 when either is
+    missing. A stored transcript cut at its cap gives back only what its first part holds."""
+    from kitesforu_qa.delivery_insertions import delivery_insertions
+    from kitesforu_qa.harness import Artifact
+
+    heard = pron.get("transcript")
+    script = "\n".join(said.strip() for _, said in Artifact.from_doc(d).turns if said.strip())
+    if not isinstance(heard, str) or not heard.strip() or not script:
+        return 0
+    return delivery_insertions(script, heard)
 
 
 def _length_issues(duration: float, asked_s: float | None) -> list[dict[str, str]]:
