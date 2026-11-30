@@ -112,10 +112,13 @@ def spelled_number_insertions(reference: str, heard: str) -> int:
         numbers = [chunk for chunk, token in written[i1:i2] if _has_digit(token)]
         if not numbers:
             continue
-        # The longer dollars-and-cents reading is the script's own words only when "cents" was heard; without it the
-        # extra word is a stray one (a price said twice in short form, a word after the price) and stays counted.
-        cents_said = any(word in ("cent", "cents") for word in hyp[j1:j2])
-        allowed = sum(spoken_word_count(number, cents_said=cents_said) for number in numbers)
+        # The longer dollars-and-cents reading is the script's own words only for a price whose "cents" was heard;
+        # without it the extra word is a stray one (a price said twice in short form, a word after the price) and
+        # stays counted. Each "cents" heard lends that reading to one price, the one it lengthens most.
+        cents_heard = sum(word in ("cent", "cents") for word in hyp[j1:j2])
+        shortest = [spoken_word_count(number, cents_said=False) for number in numbers]
+        lengthened = sorted((spoken_word_count(number) - words for number, words in zip(numbers, shortest)), reverse=True)
+        allowed = sum(shortest) + sum(lengthened[:cents_heard])
         spelled = min(sum(_number_word_runs(hyp[j1:j2])), allowed)
         extra += max(0, min(spelled - len(numbers), (j2 - j1) - (i2 - i1)))
     return extra
