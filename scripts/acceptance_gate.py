@@ -512,6 +512,7 @@ def _grade(job_id: str, d: dict[str, Any], frames_dir: str | None, persona: str 
             f"OFF-TOPIC RISK: {len(veo)} abstract Veo video_hero clips on EDUCATIONAL content "
             f"('{topic[:48]}') -> prefer meaningful diagrams")})
     issues.extend(_spoken_not_written_issues(d))
+    issues.extend(_spelled_word_issues(d))
 
     # The verdict is over every issue, so it is the worse of the two surfaces (and the job's own). `dims`,
     # `duration`, `frames_dir` and `num_frames` stay the watch video's, as they were before the captioned surface
@@ -637,6 +638,30 @@ def _spoken_not_written_issues(d: dict[str, Any]) -> list[dict[str, str]]:
         f"SPOKEN, NOT WRITTEN: the master says {inserted} words its script does not ({inserted / reference:.0%} of "
         f"{reference}){aside}, as the pronunciation check heard them; no caption shows them and no fact check "
         "read them")}]
+
+
+def _spelled_word_issues(d: dict[str, Any]) -> list[dict[str, str]]:
+    """A MAJOR when the master voices a script word letter by letter ("Mara" as "M-A-R-A"), as the pronunciation
+    check's stored transcript heard it (``spelled_words``); nothing when the check was skipped or left no transcript.
+    Under the spoken-not-written floors a short name spelled out is a handful of insertions, so it needs its own
+    finding: a listener hears every letter."""
+    from kitesforu_qa.harness import Artifact
+    from kitesforu_qa.spelled_words import spelled_words
+
+    pron = (((d.get("stages") or {}).get("job-audio") or {}).get("qa") or {}).get("pronunciation")
+    if not isinstance(pron, dict) or pron.get("skipped") or pron.get("enabled") is False:
+        return []
+    heard = pron.get("transcript")
+    turns = [said for _, said in Artifact.from_doc(d).turns if said.strip()]
+    if not isinstance(heard, str) or not heard.strip() or not turns:
+        return []
+    words = spelled_words(turns, heard)
+    if not words:
+        return []
+    shown = ", ".join(f"'{w}' ({'-'.join(w.upper())})" for w in dict.fromkeys(words))
+    return [{"sev": "MAJOR", "surface": "job", "msg": (
+        f"SPELLED OUT: the master voices {len(words)} script word(s) letter by letter: {shown}, as the pronunciation "
+        "check heard it; a listener hears a name or word spelled, not said")}]
 
 
 def _spelled_number_insertions(d: dict[str, Any], pron: dict[str, Any]) -> int:
@@ -892,6 +917,7 @@ def _grade_audio(job_id: str, d: dict[str, Any], topic: str, no_video: str, fram
         issues.append({"sev": "MAJOR", "msg": (
             "NO TRANSCRIPT: the job carries no script dialogue, so nothing says what the master should say")})
     issues.extend(_spoken_not_written_issues(d))
+    issues.extend(_spelled_word_issues(d))
     return {**out, "duration": duration, "verdict": _verdict(issues), "issues": issues,
             "audio_checks": [{k: c[k] for k in ("check_id", "severity", "passed", "skipped", "evidence")}
                              for c in checks],
