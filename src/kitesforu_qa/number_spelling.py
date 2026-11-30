@@ -61,10 +61,10 @@ def _cardinal_words(n: int) -> int:
     raise AssertionError(n)
 
 
-def spoken_word_count(written: str) -> int:
+def spoken_word_count(written: str, *, cents_said: bool = True) -> int:
     """The most words an English reading of a written token takes: "1,234" 7, "1.5%" 4, "$5" 2, "$4.99" 6, "21st" 2.
     A number is read as a cardinal or digit by digit, whichever is longer; an amount of money with two decimals also
-    as "four dollars and ninety nine cents"; a sign adds its words, an ordinal suffix none."""
+    as "four dollars and ninety nine cents" when ``cents_said``; a sign adds its words, an ordinal suffix none."""
     parts = _TOKEN_PART.findall(written)
     is_money = any(part in _CURRENCY_SIGNS for part in parts)
     words = 0
@@ -74,7 +74,8 @@ def spoken_word_count(written: str) -> int:
             digits = whole.replace(",", "")
             whole_words = len(digits) if len(digits) > 15 else max(_cardinal_words(int(digits)), len(digits))
             point_reading = 1 + len(decimals) if decimals else 0
-            cents_reading = 1 + _cardinal_words(int(decimals)) + 1 if is_money and len(decimals) == 2 else 0
+            has_cents = cents_said and is_money and len(decimals) == 2
+            cents_reading = 1 + _cardinal_words(int(decimals)) + 1 if has_cents else 0
             words += whole_words + max(point_reading, cents_reading)  # "and ninety nine cents"
         elif part in "%$£€":
             words += 1                                   # "percent", "dollars", as the recognizer writes them
@@ -111,7 +112,11 @@ def spelled_number_insertions(reference: str, heard: str) -> int:
         numbers = [chunk for chunk, token in written[i1:i2] if _has_digit(token)]
         if not numbers:
             continue
-        spelled = min(sum(_number_word_runs(hyp[j1:j2])), sum(map(spoken_word_count, numbers)))
+        # The longer dollars-and-cents reading is the script's own words only when "cents" was heard; without it the
+        # extra word is a stray one (a price said twice in short form, a word after the price) and stays counted.
+        cents_said = any(word in ("cent", "cents") for word in hyp[j1:j2])
+        allowed = sum(spoken_word_count(number, cents_said=cents_said) for number in numbers)
+        spelled = min(sum(_number_word_runs(hyp[j1:j2])), allowed)
         extra += max(0, min(spelled - len(numbers), (j2 - j1) - (i2 - i1)))
     return extra
 
