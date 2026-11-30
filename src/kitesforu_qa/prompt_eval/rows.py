@@ -197,7 +197,10 @@ def parse_row(raw: Any) -> EvalRow:
 
 def load_rows(path: Path = DEFAULT_ROWS_FILE) -> list[EvalRow]:
     """Every row in ``path``, in file order. Raises :class:`RowError` on the first row the harness cannot use."""
-    doc = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+    try:
+        doc = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
+        raise RowError(f"{path}: not a readable YAML file ({exc})") from exc
     if not isinstance(doc, dict) or not isinstance(doc.get("version"), int) or not isinstance(doc.get("rows"), list):
         raise RowError(f"{path}: expected {{version: N, rows: [...]}}")
     rows = [parse_row(raw) for raw in doc["rows"]]

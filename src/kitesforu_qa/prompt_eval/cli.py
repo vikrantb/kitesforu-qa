@@ -83,7 +83,10 @@ def main(argv: list[str] | None = None) -> int:
                   f"hand each judge one packet file, never the key.")
         elif args.command == "unblind":
             run_dir = require_private(fixtures / "judging" / args.run, "judging run")
-            key = json.loads((run_dir / "key.json").read_text(encoding="utf-8"))
+            try:
+                key = json.loads((run_dir / "key.json").read_text(encoding="utf-8"))
+            except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+                raise AnswerError(f"{run_dir / 'key.json'}: not a readable judging key ({exc})") from exc
             report = build_report(key, read_answers(run_dir / "answers"))
             text = render_report(report)
             (run_dir / "report.json").write_text(json.dumps(report, ensure_ascii=False, indent=1), encoding="utf-8")

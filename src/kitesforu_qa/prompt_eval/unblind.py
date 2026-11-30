@@ -40,6 +40,8 @@ def read_answers(answers_dir: Path) -> list[dict]:
             doc = json.loads(path.read_text(encoding="utf-8"))
         except json.JSONDecodeError as exc:
             raise AnswerError(f"{path.name}: not JSON ({exc})") from exc
+        except (OSError, UnicodeDecodeError) as exc:
+            raise AnswerError(f"{path.name}: not a readable file ({exc})") from exc
         if not isinstance(doc, dict):
             raise AnswerError(f"{path.name}: expected one JSON object")
         answers.append(doc)
