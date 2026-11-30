@@ -1,9 +1,9 @@
-"""The spoken-not-written check gives back the producer's own delivery, and nothing else.
+"""The spoken-not-written check gives back the stammers and laughs or sighs the producer injects, and nothing else.
 
-The producer can voice a fiction line with a stammer injected on its first word, and directs laughs and sighs that a
+The producer can voice a fiction line with a stammer on its opening word, and directs laughs and sighs that a
 recognizer writes as "heh". Its pronunciation check scores those as insertions against the script, so a master with no
-invented word could cross both floors. A word the master really adds, a voice looping a word, and a name spelled letter
-by letter still count. Synthetic text only; the producer's counts are literals, and the last test re-derives them with
+invented word could cross both floors. A word the master really adds, a doubled word anywhere but a turn's opening, a
+hesitation, and a name spelled letter by letter still count. Each guard has a test that fails without it. Synthetic text only; the producer's counts are literals, and the last test re-derives them with
 the producer's own code.
 """
 from __future__ import annotations
@@ -35,7 +35,7 @@ DELIVERED = (CLEAN.replace("It's not", "Heh, it's, it's not").replace("Then clos
 #: The same delivery plus a clause nobody wrote: 15 insertions.
 DELIVERED_AND_INVENTED = DELIVERED.replace(
     "sell itself.", "sell itself, and the landlord knows that better than anyone here.")
-#: A voice that says "the" seven times: 6 insertions, one run.
+#: A voice that says "the" seven times mid-line: 6 insertions, none of them a turn's opening.
 LOOPED = CLEAN.replace("before the rain", "before the the the the the the the rain")
 SPELLED_TURNS = [{"speaker": "Owner", "text": "Then you should be serving them, not me."},
                  {"speaker": "Owner", "text": "Tova."}, {"speaker": "Cook", "text": "Ezra’s map."},
@@ -68,12 +68,17 @@ def _doc(name: str) -> dict:
     return {"stages": {"job-audio": {"qa": {"pronunciation": pron}}}, "outputs": {"script": {"dialogue": turns}}}
 
 
-def _script(turns: list[dict]) -> str:
-    return "\n".join(t["text"] for t in turns)
+def _turns(turns: list[dict]) -> list[tuple[str, str]]:
+    return [(t["speaker"], t["text"]) for t in turns]
+
+
+#: One turn the injector may stammer (an Owner, 10 words), for the guard tests.
+OWNER = [("Owner", "Then close early with me before the rain gets worse.")]
+OWNER_HEARD = "Then close early with me before the rain gets worse."
 
 
 def test_a_master_whose_only_extras_are_the_producers_delivery_is_not_a_finding(gate):
-    assert delivery_insertions(_script(TURNS), DELIVERED) == 6
+    assert delivery_insertions(_turns(TURNS), DELIVERED) == 6
     assert gate._spoken_not_written_issues(_doc("delivered")) == []
 
 
@@ -81,27 +86,68 @@ def test_an_invented_clause_beside_the_delivery_is_still_a_major(gate):
     issues = gate._spoken_not_written_issues(_doc("invented"))
     assert [i["sev"] for i in issues] == ["MAJOR"]
     assert "the master says 9 words its script does not" in issues[0]["msg"]
-    assert "6 more were the producer's own stammers and vocalised laughs or sighs" in issues[0]["msg"]
+    assert "6 more were opening-word stammers or laughs and sighs, as the producer injects" in issues[0]["msg"]
 
 
 def test_a_name_spelled_letter_by_letter_is_still_a_major(gate):
-    assert delivery_insertions(_script(SPELLED_TURNS), SPELLED) == 0
+    assert delivery_insertions(_turns(SPELLED_TURNS), SPELLED) == 0
     assert [i["sev"] for i in gate._spoken_not_written_issues(_doc("spelled"))] == ["MAJOR"]
 
 
-def test_a_looping_voice_gets_back_one_repeat_and_is_still_a_major(gate):
-    assert delivery_insertions(_script(TURNS), LOOPED) == 1
+def test_a_voice_looping_a_mid_line_word_gets_nothing_back_and_is_a_major(gate):
+    assert delivery_insertions(_turns(TURNS), LOOPED) == 0
     assert [i["sev"] for i in gate._spoken_not_written_issues(_doc("looped"))] == ["MAJOR"]
 
 
 def test_a_repeat_the_script_wrote_is_not_given_back():
-    assert delivery_insertions("You’re— you’re always half lit.", "You're, you're always half lit.") == 0
-    assert delivery_insertions("Oh, ha, I see.", "Oh, ha, I see.") == 0
+    assert delivery_insertions([("Sol", "You’re— you’re always half lit, always whole.")],
+                               "You're, you're always half lit, always whole.") == 0
 
 
 def test_no_stretch_gives_back_more_than_it_inserted():
-    assert delivery_insertions("um hmm", "um hmm") == 0
-    assert delivery_insertions("Well then.", "Well, um, then.") == 1
+    """The min() cap: a laugh and a stammer where the voice also dropped a word give back the one net insertion."""
+    assert delivery_insertions([("Cook", "It’s not the oven I worry about tonight.")],
+                               "Heh, it's, it's the oven I worry about tonight.") == 1
+
+
+def test_a_doubled_word_the_script_does_not_open_with_still_counts():
+    """The script-word guard: a doubled word at a turn's opening that is not the script's word there."""
+    assert delivery_insertions(OWNER, "Well, well, " + OWNER_HEARD[0].lower() + OWNER_HEARD[1:]) == 0
+
+
+def test_a_doubled_word_mid_turn_still_counts():
+    """The opening-word guard: the script has "the" there, but the injector only stammers a turn's first word."""
+    assert delivery_insertions(OWNER, OWNER_HEARD.replace("before the", "before the the")) == 0
+
+
+def test_one_stammer_and_one_laugh_per_run():
+    assert delivery_insertions(OWNER, "Then, then, then close early with me before the rain gets worse.") == 1
+    assert delivery_insertions(OWNER, "Heh, heh, heh, then close early with me before the rain gets worse.") == 1
+
+
+def test_a_hesitation_is_not_given_back():
+    assert delivery_insertions(OWNER, "Um, uh, then close early with me before the rain gets worse.") == 0
+
+
+@pytest.mark.parametrize("turns, genre, given_back", [
+    (OWNER, None, 1), (OWNER, "drama", 1), (OWNER, "comedy", 1), (OWNER, "news", 0), (OWNER, "educational", 0),
+    ([("Narrator", OWNER[0][1])], None, 0),
+    ([("Owner", "Then close early, please.")], None, 0),
+], ids=["genre-unknown", "drama", "comedy", "news", "educational", "narrator", "under-six-words"])
+def test_a_stammer_is_given_back_only_where_the_injector_stammers(turns, genre, given_back):
+    heard = "Then, " + turns[0][1][0].lower() + turns[0][1][1:]
+    assert delivery_insertions(turns, heard, genre) == given_back
+
+
+def test_the_gate_reads_the_genre_from_the_record(gate):
+    """News gets no stammer given back (only the two laughs); a story engine's genre outranks the content type."""
+    doc = _doc("delivered")
+    pron = doc["stages"]["job-audio"]["qa"]["pronunciation"]
+    assert gate._delivery_insertions(doc, pron) == 6
+    doc["audio_config"] = {"content_type": "news"}
+    assert gate._delivery_insertions(doc, pron) == 2
+    doc["preferences"] = {"_story_engine": {"primary_engine": "horror"}}
+    assert gate._delivery_insertions(doc, pron) == 6
 
 
 @pytest.fixture(scope="module")
