@@ -1,65 +1,36 @@
 #!/usr/bin/env python3
-"""Rewrite a frozen requirement list so each editable sibling library installs from its merged default branch.
+"""Rewrite a frozen requirement list so each editable sibling library installs as production installs it.
 
 The workers venv installs kitesforu-schemas, -audiocore, -covercore and -motioncore editable from the shared sibling
-checkouts, and a shared checkout can sit on any branch with any uncommitted edit. The qa suite venv must hold what is
-merged, so each ``-e file://<checkout>`` line becomes a ``git archive`` of that repo's default branch on origin,
-fetched first and written to ``<out dir>/<repo name>``. Every other line passes through unchanged.
+checkouts. Production installs each from the private registry instead: the newest published version that the workers
+requirement allows (``kitesforu-schemas>=2.85.0,!=2.99.0`` resolves to 2.88.0, not to the 2.99.0 also published). A
+checkout can differ from that wheel either way: audiocore's 0.2.2 was published from a branch master never had, and
+motioncore's checkout holds a commit never published. So each ``-e file://<checkout>`` line becomes that wheel,
+downloaded from the registry; every other line passes through unchanged.
 
-usage: sibling_sources.py <frozen requirements> <out dir>
+usage: sibling_sources.py <frozen requirements> <workers requirements> <out dir>
   stdout: the rewritten requirement list
-  stderr: one ``<repo name> <sha> origin/<branch>`` line per sibling (and a line for a fetch that failed)
-Exit 2 when a sibling's default branch on origin cannot be read: there is nothing merged to install.
+  stderr: one ``<package> <version> (required <spec>)`` line per sibling
+Exit 2 when a sibling's published versions cannot be read, or none satisfies the requirement.
 """
 from __future__ import annotations
 
-import io
-import shutil
 import subprocess
 import sys
-import tarfile
+import tomllib
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
+from packaging.requirements import Requirement
+from packaging.utils import canonicalize_name
+from packaging.version import Version
 
-class SiblingUnreadable(Exception):
+REGISTRY = ["--project", "kitesforu-dev", "--location", "us-central1", "--repository", "kitesforu-python"]
+GCLOUD_TIMEOUT_S = 120
+
+
+class SiblingUnresolved(Exception):
     pass
-
-
-def _git(repo: Path, *args: str) -> subprocess.CompletedProcess:
-    return subprocess.run(["git", "-C", str(repo), *args], capture_output=True)
-
-
-def default_branch(repo: Path) -> str | None:
-    """origin's HEAD branch when the clone knows it, else main, else master; None when origin has none of them."""
-    head = _git(repo, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
-    if head.returncode == 0 and head.stdout.strip():
-        return head.stdout.decode().strip().removeprefix("origin/")
-    for branch in ("main", "master"):
-        if _git(repo, "rev-parse", "-q", "--verify", f"refs/remotes/origin/{branch}").returncode == 0:
-            return branch
-    return None
-
-
-def archive_merged(repo: Path, out_dir: Path, log=sys.stderr) -> Path:
-    """Fetch ``repo``'s origin, write its default branch's tree to ``out_dir/<repo name>``, and return that path."""
-    if _git(repo, "fetch", "-q", "origin").returncode != 0:
-        print(f"{repo.name}: fetch failed; using the origin refs this clone already has", file=log)
-    branch = default_branch(repo)
-    sha = _git(repo, "rev-parse", "-q", "--verify", f"refs/remotes/origin/{branch}^{{commit}}") if branch else None
-    if sha is None or sha.returncode != 0:
-        raise SiblingUnreadable(f"{repo}: no default branch on origin to install from")
-    commit = sha.stdout.decode().strip()
-    tar = _git(repo, "archive", "--format=tar", commit)
-    if tar.returncode != 0 or not tar.stdout:
-        raise SiblingUnreadable(f"{repo}: git archive {commit} failed")
-    dest = out_dir / repo.name
-    shutil.rmtree(dest, ignore_errors=True)
-    dest.mkdir(parents=True)
-    with tarfile.open(fileobj=io.BytesIO(tar.stdout), mode="r:") as archive:
-        archive.extractall(dest, filter="data")
-    print(f"{repo.name} {commit} origin/{branch}", file=log)
-    return dest
 
 
 def editable_checkout(line: str) -> Path | None:
@@ -71,22 +42,71 @@ def editable_checkout(line: str) -> Path | None:
     return Path(unquote(url.path)) if url.scheme == "file" else None
 
 
-def rewrite(lines: list[str], out_dir: Path, log=sys.stderr) -> list[str]:
+def required_specs(requirements_text: str) -> dict[str, Requirement]:
+    """The workers requirement for each package it names, by canonical name. Comments, options and blanks are skipped."""
+    specs = {}
+    for raw in requirements_text.splitlines():
+        line = raw.split("#", 1)[0].strip()
+        if not line or line.startswith("-"):
+            continue
+        req = Requirement(line)
+        specs[canonicalize_name(req.name)] = req
+    return specs
+
+
+def _gcloud(*args: str) -> subprocess.CompletedProcess:
+    try:
+        return subprocess.run(["gcloud", "artifacts", *args, *REGISTRY], capture_output=True, text=True,
+                              timeout=GCLOUD_TIMEOUT_S)
+    except subprocess.TimeoutExpired:
+        return subprocess.CompletedProcess(args, 124, "", "timed out")
+
+
+def published_wheel(package: str, requirement: Requirement | None, out_dir: Path, log=sys.stderr) -> Path:
+    """Download the newest published version of ``package`` that ``requirement`` allows, and return the wheel's path."""
+    listed = _gcloud("versions", "list", "--package", package, "--format=value(name)")
+    if listed.returncode != 0:
+        raise SiblingUnresolved(f"{package}: the registry's versions could not be read ({listed.stderr.strip()[:200]})")
+    versions = sorted((Version(v) for v in listed.stdout.split()), reverse=True)
+    allowed = [v for v in versions if requirement is None or requirement.specifier.contains(v, prereleases=False)]
+    if not allowed:
+        raise SiblingUnresolved(f"{package}: none of {[str(v) for v in versions]} satisfies {requirement}")
+    version = allowed[0]
+    wheel = f"{package.replace('-', '_')}-{version}-py3-none-any.whl"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    got = _gcloud("files", "download", f"{package}/{wheel}", "--destination", str(out_dir))
+    # The download names the file after its URL-encoded registry path (``<package>%2F<wheel>``); pip needs the
+    # wheel's own name.
+    downloaded = out_dir / f"{package}%2F{wheel}"
+    if got.returncode != 0 or not downloaded.is_file():
+        raise SiblingUnresolved(f"{package}: {wheel} could not be downloaded ({got.stderr.strip()[:200]})")
+    path = out_dir / wheel
+    downloaded.replace(path)
+    print(f"{package} {version} (required {requirement.specifier if requirement else 'any'})", file=log)
+    return path
+
+
+def rewrite(lines: list[str], specs: dict[str, Requirement], out_dir: Path, log=sys.stderr) -> list[str]:
     rewritten = []
     for line in lines:
         checkout = editable_checkout(line)
-        rewritten.append(str(archive_merged(checkout, out_dir, log)) if checkout else line)
+        if checkout is None:
+            rewritten.append(line)
+            continue
+        package = tomllib.loads((checkout / "pyproject.toml").read_text())["project"]["name"]
+        rewritten.append(str(published_wheel(package, specs.get(canonicalize_name(package)), out_dir, log)))
     return rewritten
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) != 3:
-        print("usage: sibling_sources.py <frozen requirements> <out dir>", file=sys.stderr)
+    if len(argv) != 4:
+        print("usage: sibling_sources.py <frozen requirements> <workers requirements> <out dir>", file=sys.stderr)
         return 2
     lines = Path(argv[1]).read_text().splitlines()
+    specs = required_specs(Path(argv[2]).read_text())
     try:
-        print("\n".join(rewrite(lines, Path(argv[2]))))
-    except SiblingUnreadable as e:
+        print("\n".join(rewrite(lines, specs, Path(argv[3]))))
+    except SiblingUnresolved as e:
         print(f"sibling_sources: {e}", file=sys.stderr)
         return 2
     return 0

@@ -11,8 +11,9 @@
 # and can be weeks behind main. This script fetches workers and exports WORKERS_SRC as a `git archive` of origin/main
 # (src/ and config/model_catalog.csv), so every run checks qa against the producer as merged, and names the sha it used.
 # The same holds for the sibling libraries the workers venv installs editable from shared checkouts (schemas,
-# audiocore, covercore, motioncore): provisioning installs each from its fetched default branch
-# (scripts/sibling_sources.py) and records the shas in <venv>/siblings.txt, which every run prints.
+# audiocore, covercore, motioncore): provisioning installs each as production does, the newest wheel in the private
+# registry that workers' requirements.txt on origin/main allows (scripts/sibling_sources.py; needs gcloud), and records
+# the versions in <venv>/siblings.txt, which every run prints.
 #
 # usage:
 #   scripts/run-suite.sh --provision     build (or rebuild) the suite venv; needs uv
@@ -45,7 +46,9 @@ PY
   [ -s "$scratch/frozen.txt" ] && [ -s "$scratch/qa.txt" ] || { echo "run-suite: an empty requirement list" >&2; exit 2; }
   rm -rf "$VENV"
   uv venv -q --python "$("$workers_py" -c 'import sys; print(f"{sys.version_info[0]}.{sys.version_info[1]}")')" "$VENV"
-  "$workers_py" -I "$REPO/scripts/sibling_sources.py" "$scratch/frozen.txt" "$VENV/siblings" \
+  git -C "$WORKERS_REPO" fetch -q origin main || echo "run-suite: could not fetch workers; using its local origin/main" >&2
+  git -C "$WORKERS_REPO" show origin/main:requirements.txt > "$scratch/workers-requirements.txt"
+  "$workers_py" -I "$REPO/scripts/sibling_sources.py" "$scratch/frozen.txt" "$scratch/workers-requirements.txt" "$VENV/siblings" \
     > "$scratch/producer.txt" 2> "$VENV/siblings.txt" || { cat "$VENV/siblings.txt" >&2; exit 2; }
   sed 's/^/run-suite: sibling /' "$VENV/siblings.txt"
   uv pip install -q --python "$VENV/bin/python" -r "$scratch/producer.txt" -r "$scratch/qa.txt" pytest-xdist
@@ -75,7 +78,7 @@ git -C "$WORKERS_REPO" archive "$sha" -- src config/model_catalog.csv | tar -x -
 [ -f "$tree/src/workers/__init__.py" ] || { echo "run-suite: the archive of $sha holds no src/workers" >&2; exit 2; }
 echo "run-suite: producer = kitesforu-workers $sha ($WORKERS_REF, $(git -C "$WORKERS_REPO" log -1 --format=%cs "$sha")); interpreter = $PY"
 if [ -s "$VENV/siblings.txt" ]; then sed 's/^/run-suite: sibling /' "$VENV/siblings.txt"
-else echo "run-suite: $VENV names no sibling shas (provisioned before sibling_sources.py): re-run --provision" >&2; fi
+else echo "run-suite: $VENV names no sibling versions (provisioned before sibling_sources.py): re-run --provision" >&2; fi
 
 cd "$REPO"
 set +e
