@@ -644,9 +644,14 @@ def _spelled_word_issues(d: dict[str, Any]) -> list[dict[str, str]]:
     """A MAJOR when the master voices a script word letter by letter ("Mara" as "M-A-R-A"), as the pronunciation
     check's stored transcript heard it (``spelled_words``); nothing when the check was skipped or left no transcript.
     Under the spoken-not-written floors a short name spelled out is a handful of insertions, so it needs its own
-    finding: a listener hears every letter."""
+    finding: a listener hears every letter.
+
+    A word whose reading is its letters is not that defect (``letter_readings``). One the script writes as letters
+    (A/B, I/O, U.S.) is not named. An all-caps token the producer's acronym pass spells (BFS) is a MINOR: the letters
+    are the producer's choice, right for an initialism and wrong for a word written in caps, so it is shown, and moves
+    no verdict."""
     from kitesforu_qa.harness import Artifact
-    from kitesforu_qa.spelled_words import spelled_words
+    from kitesforu_qa.spelled_words import letter_readings, spelled_words
 
     pron = (((d.get("stages") or {}).get("job-audio") or {}).get("qa") or {}).get("pronunciation")
     if not isinstance(pron, dict) or pron.get("skipped") or pron.get("enabled") is False:
@@ -655,13 +660,24 @@ def _spelled_word_issues(d: dict[str, Any]) -> list[dict[str, str]]:
     turns = [said for _, said in Artifact.from_doc(d).turns if said.strip()]
     if not isinstance(heard, str) or not heard.strip() or not turns:
         return []
-    words = spelled_words(turns, heard)
-    if not words:
-        return []
-    shown = ", ".join(f"'{w}' ({'-'.join(w.upper())})" for w in dict.fromkeys(words))
-    return [{"sev": "MAJOR", "surface": "job", "msg": (
-        f"SPELLED OUT: the master voices {len(words)} script word(s) letter by letter: {shown}, as the pronunciation "
-        "check heard it; a listener hears a name or word spelled, not said")}]
+    readings = letter_readings(turns)
+    spelled = spelled_words(turns, heard)
+    words = [w for w in spelled if w not in readings]
+    caps = [w for w in spelled if readings.get(w) == "caps"]
+
+    def shown(found: list[str]) -> str:
+        return ", ".join(f"'{w}' ({'-'.join(w.upper())})" for w in dict.fromkeys(found))
+
+    issues = []
+    if words:
+        issues.append({"sev": "MAJOR", "surface": "job", "msg": (
+            f"SPELLED OUT: the master voices {len(words)} script word(s) letter by letter: {shown(words)}, as the "
+            "pronunciation check heard it; a listener hears a name or word spelled, not said")})
+    if caps:
+        issues.append({"sev": "MINOR", "surface": "job", "msg": (
+            f"READ AS LETTERS: {len(caps)} all-caps script word(s) voiced letter by letter, as the producer's acronym "
+            f"pass spells them: {shown(caps)}; right for an initialism, wrong for a word written in caps")})
+    return issues
 
 
 def _spelled_number_insertions(d: dict[str, Any], pron: dict[str, Any]) -> int:
@@ -803,8 +819,8 @@ def _missing_captioned(vis: dict[str, Any]) -> dict[str, Any]:
 
 
 def _verdict(issues: list[dict[str, str]]) -> str:
-    """FAIL on a BLOCKER, REVIEW on a MAJOR, else PASS_DETERMINISTIC. A MINOR is reported and moves nothing; only
-    the audio grade writes one, so on a video every issue still decides the verdict as it always has."""
+    """FAIL on a BLOCKER, REVIEW on a MAJOR, else PASS_DETERMINISTIC. A MINOR is reported and moves nothing; the
+    audio grade and the spelled-word check write one."""
     sevs = {i["sev"] for i in issues}
     return "FAIL" if "BLOCKER" in sevs else ("REVIEW" if "MAJOR" in sevs else "PASS_DETERMINISTIC")
 

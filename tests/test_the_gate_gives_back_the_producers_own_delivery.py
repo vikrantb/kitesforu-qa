@@ -136,10 +136,11 @@ def test_a_hesitation_is_not_given_back():
 
 
 @pytest.mark.parametrize("turns, genre, given_back", [
-    (OWNER, None, 1), (OWNER, "drama", 1), (OWNER, "comedy", 1), (OWNER, "news", 0), (OWNER, "educational", 0),
+    (OWNER, None, 1), (OWNER, "drama", 1), (OWNER, "comedy", 0), (OWNER, "standup", 0), (OWNER, "news", 0),
+    (OWNER, "educational", 0),
     ([("Narrator", OWNER[0][1])], None, 0),
     ([("Owner", "Then close early, please.")], None, 0),
-], ids=["genre-unknown", "drama", "comedy", "news", "educational", "narrator", "under-six-words"])
+], ids=["genre-unknown", "drama", "comedy", "standup", "news", "educational", "narrator", "under-six-words"])
 def test_a_stammer_is_given_back_only_where_the_injector_stammers(turns, genre, given_back):
     heard = "Then, " + turns[0][1][0].lower() + turns[0][1][1:]
     assert delivery_insertions(turns, heard, genre) == given_back
@@ -184,3 +185,37 @@ print(json.dumps({k: [compute_wer(spoken_reference(t), h)[f] for f in ("insertio
 @pytest.mark.parametrize("name", sorted(PRODUCER_COUNTS))
 def test_the_fixtures_carry_the_producers_counts(producer, name):
     assert producer[name] == list(PRODUCER_COUNTS[name][2:]), name
+
+
+def test_the_stammer_genres_are_the_genres_the_producer_stammers_in(workers_src):
+    """The producer writes an opening-word stammer only on its fiction path (``_apply_fiction_disfluency``); comedy and
+    standup are injected into, but through the non-fiction path, which never doubles a word. So ``STAMMER_GENRES`` is
+    its ``_FICTION_GENRES``, and its own injector, rolled over 200 seeds, stammers in no other genre it injects into."""
+    from kitesforu_qa.delivery_insertions import STAMMER_GENRES
+    from kitesforu_qa.number_spelling import normalised_words
+
+    py = workers_python()
+    if not py:
+        pytest.skip("no kitesforu-workers venv (set KFU_WORKERS_PYTHON): SKIPPED, not passed")
+    probe = r'''
+import json, sys, warnings
+sys.path.insert(0, sys.argv[1])
+warnings.simplefilter("ignore")
+from workers.common import disfluency_injector as d
+line = {"speaker": "Owner", "text": "Then close early with me before the rain gets worse tonight, friend.", "emotion": "nervous"}
+rolls = {g: [d.inject_disfluency_single_line(dict(line), g, seed, 0)["text"] for seed in range(200)]
+         for g in sorted(d._INJECTION_ALLOWED_GENRES)}
+print(json.dumps({"fiction": sorted(d._FICTION_GENRES), "rolls": rolls}))
+'''
+    run = subprocess.run([py, "-I", "-c", probe, workers_src], capture_output=True, text=True, timeout=180)
+    assert run.returncode == 0, run.stderr[-2000:]
+    got = json.loads(run.stdout.strip().splitlines()[-1])
+    assert STAMMER_GENRES == frozenset(got["fiction"])
+
+    def opens_with_a_stammer(text: str) -> bool:
+        words = normalised_words(text)
+        return len(words) >= 2 and words[0] == words[1]
+
+    stammering = {g for g, texts in got["rolls"].items() if any(opens_with_a_stammer(t) for t in texts)}
+    assert stammering and stammering <= STAMMER_GENRES, sorted(stammering - STAMMER_GENRES)
+    assert {"comedy", "standup"} <= set(got["rolls"]) - stammering

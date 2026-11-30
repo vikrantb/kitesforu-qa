@@ -1,15 +1,20 @@
-"""A word the master voices letter by letter ("Mara" as "M-A-R-A", an all-caps "HAB" as "H-A-B") is a finding of its
-own: under the spoken-not-written floors a short name spelled out is a few insertions, and no finding named it.
-Synthetic text only."""
+"""A word the master voices letter by letter ("Mara" as "M-A-R-A", an all-caps "ZUL" as "Z-U-L") is a finding of its
+own: under the spoken-not-written floors a short name spelled out is a few insertions, and no finding named it. A word
+whose reading IS its letters is not that defect: one the script writes as letters (A/B, I/O, U.S.) is not named, and
+an all-caps token the producer's acronym pass spells (BFS) is a MINOR. Synthetic text only: every name, readout and
+token here is invented."""
 from __future__ import annotations
 
 import importlib.util
+import json
+import subprocess
 import sys
 from pathlib import Path
 
 import pytest
+from producer_tree import workers_python
 
-from kitesforu_qa.spelled_words import spelled_words
+from kitesforu_qa.spelled_words import SAID_AS_WORDS, letter_readings, spelled_words
 
 _GATE = Path(__file__).resolve().parents[1] / "scripts" / "acceptance_gate.py"
 
@@ -26,15 +31,15 @@ def test_each_word_voiced_letter_by_letter_is_named_in_the_order_heard():
 
 
 def test_an_all_caps_readout_spelled_as_an_initialism_is_named():
-    turns = ["Status board: HAB SEAL in two MIN.", "Move now."]
-    assert spelled_words(turns, "Status board: H-A-B seal in two M-I-N. Move now.") == ["hab", "min"]
+    turns = ["Status board: ZUL PRAX in two VEK.", "Move now."]
+    assert spelled_words(turns, "Status board: Z-U-L prax in two V-E-K. Move now.") == ["zul", "vek"]
 
 
 def test_words_spelled_back_to_back_are_each_named():
     """A readout's all-caps words, spelled with no break between them, and a letter that starts no word."""
-    turns = ["Hatch HAB O2 at eleven.", "Eleven MIN SEAL NOW."]
-    heard = "Hatch H-A-B-O 2 at eleven. Eleven M-I-N-S-E-A-L now."
-    assert spelled_words(turns, heard) == ["hab", "min", "seal"]
+    turns = ["Open the ZUL K9 bay at noon.", "Noon VEK PRAX GO."]
+    heard = "Open the Z-U-L-K 9 bay at noon. Noon V-E-K-P-R-A-X go."
+    assert spelled_words(turns, heard) == ["zul", "vek", "prax"]
 
 
 def test_a_clean_take_names_nothing():
@@ -90,3 +95,67 @@ def test_both_grading_flows_run_the_check():
     source = _GATE.read_text(encoding="utf-8")
     pair = "    issues.extend(_spoken_not_written_issues(d))\n    issues.extend(_spelled_word_issues(d))\n"
     assert source.count(pair) == 2
+
+
+def test_a_word_whose_reading_is_its_letters_is_known_from_how_the_script_writes_it():
+    turns = ["Run one A/B test per post.", "The I/O board failed.", "She flew to the U.S. office.",
+             "Use BFS on the graph.", "Ask JK about the PRAX readout.", "NASA said NOW, not WHERE.", "Mara waited."]
+    assert letter_readings(turns) == {"ab": "letters", "io": "letters", "us": "letters", "bfs": "caps", "jk": "caps",
+                                      "prax": "caps"}
+
+
+def _one_turn_doc(text: str, heard: str) -> dict:
+    return {"stages": {"job-audio": {"qa": {"pronunciation": {"enabled": True, "skipped": False, "insertions": 2,
+                                                                "word_count_reference": 9, "transcript": heard}}}},
+            "outputs": {"script": {"dialogue": [{"speaker": "Owner", "text": text}]}}}
+
+
+@pytest.mark.parametrize("text, heard", [
+    ("Run one A/B test per post and keep the winner.", "Run one A B test per post and keep the winner."),
+    ("The I/O board failed again.", "The I O board failed again."),
+    ("She flew to the U.S. office today.", "She flew to the U S office today."),
+], ids=["a-slash-b", "i-slash-o", "dotted-us"])
+def test_letters_the_script_writes_read_as_letters_are_not_named(gate, text, heard):
+    assert spelled_words([text], heard), "the probe must see the letters, or the case proves nothing"
+    assert gate._spelled_word_issues(_one_turn_doc(text, heard)) == []
+
+
+def test_an_all_caps_token_the_producer_spells_is_a_minor_not_a_major(gate):
+    issues = gate._spelled_word_issues(_one_turn_doc("Use BFS on the graph, then JK checks it.",
+                                                     "Use B F S on the graph, then J K checks it."))
+    assert [i["sev"] for i in issues] == ["MINOR"]
+    assert "'bfs' (B-F-S)" in issues[0]["msg"] and "'jk' (J-K)" in issues[0]["msg"]
+
+
+def test_a_name_or_a_word_the_producer_says_whole_is_still_a_major_beside_an_initialism(gate):
+    issues = gate._spelled_word_issues(_one_turn_doc("Mara read the BFS plan to NASA.",
+                                                     "M-A-R-A read the B F S plan to N-A-S-A."))
+    assert sorted(i["sev"] for i in issues) == ["MAJOR", "MINOR"]
+    major = next(i for i in issues if i["sev"] == "MAJOR")
+    assert "'mara' (M-A-R-A)" in major["msg"] and "'nasa' (N-A-S-A)" in major["msg"] and "bfs" not in major["msg"]
+
+
+def test_the_words_said_whole_are_the_producers(workers_src):
+    """``SAID_AS_WORDS`` mirrors the producer's acronym pass: its say-as-word and emphasis lists, plus the five tokens
+    it leaves alone. Its own ``transform_acronym_spell_out`` spells none of them and spells an unknown one."""
+    py = workers_python()
+    if not py:
+        pytest.skip("no kitesforu-workers venv (set KFU_WORKERS_PYTHON): SKIPPED, not passed")
+    probe = r'''
+import json, sys, warnings
+sys.path.insert(0, sys.argv[1])
+warnings.simplefilter("ignore")
+from workers.stages.audio import script_normalizer as n
+tokens = json.loads(sys.stdin.read())
+ctx = n.NormalizationContext()
+said = {t: n.transform_acronym_spell_out(f"we saw {t} there", ctx)[0] for t in tokens}
+print(json.dumps({"lists": sorted(set(n.DEFAULT_ACRONYMS_AS_WORDS) | set(n.EMPHASIS_CAPS_WORDS)), "said": said}))
+'''
+    tokens = sorted(SAID_AS_WORDS | {"BFS", "ZUL"})
+    run = subprocess.run([py, "-I", "-c", probe, workers_src], input=json.dumps(tokens), capture_output=True, text=True,
+                         timeout=180)
+    assert run.returncode == 0, run.stderr[-2000:]
+    got = json.loads(run.stdout.strip().splitlines()[-1])
+    assert set(got["lists"]) <= SAID_AS_WORDS
+    spelled = {t for t, out in got["said"].items() if ".".join(t) + "." in out}
+    assert spelled == {"BFS", "ZUL"}, sorted(spelled)
