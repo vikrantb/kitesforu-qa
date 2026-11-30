@@ -419,7 +419,9 @@ def _sent_max_tokens(source: str) -> list:
     """The ``max_tokens`` every ``call_llm_json(...)`` call in ``source`` sends: a literal, or a name resolved to every
     literal its own scope assigns it (``temperature, max_tokens = 0.7, 4000`` included), in source order. A cap that
     cannot be read is ``None``, so it fails the pin instead of disappearing from it: a name with no assignment, or one
-    also assigned something other than a literal (``max_tokens = budget(x)``, ``max_tokens *= 2``)."""
+    also bound to something other than a literal (``max_tokens = budget(x)``, ``max_tokens *= 2``, a ``for`` or
+    ``with ... as`` target, a non-literal ``:=``), and a call that sends no ``max_tokens=`` keyword (the callee's own
+    default, a positional cap, or a ``**`` mapping: none of them is readable here)."""
     import ast
 
     unreadable = object()
@@ -433,7 +435,11 @@ def _sent_max_tokens(source: str) -> list:
             found.append(node)
             if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
                 stack.extend(ast.iter_child_nodes(node))
-        return sorted(found, key=lambda n: (getattr(n, "lineno", 0), getattr(n, "col_offset", 0)))
+        # A withitem or a comprehension carries no position of its own; it sits where its bound target does.
+        def position(n):
+            at = n if hasattr(n, "lineno") else (getattr(n, "optional_vars", None) or getattr(n, "target", None))
+            return (getattr(at, "lineno", 0), getattr(at, "col_offset", 0))
+        return sorted(found, key=position)
 
     caps = []
     scopes = [tree] + [n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))]
@@ -458,9 +464,21 @@ def _sent_max_tokens(source: str) -> list:
             elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.value is not None:
                 literal = node.value.value if isinstance(node.value, ast.Constant) else unreadable
                 assigned.setdefault(node.target.id, []).append(literal)
+            elif isinstance(node, ast.NamedExpr):
+                literal = node.value.value if isinstance(node.value, ast.Constant) else unreadable
+                assigned.setdefault(node.target.id, []).append(literal)
+            elif isinstance(node, (ast.For, ast.AsyncFor, ast.comprehension)) or \
+                    (isinstance(node, ast.withitem) and node.optional_vars is not None):
+                target = node.optional_vars if isinstance(node, ast.withitem) else node.target
+                for name in ast.walk(target):
+                    if isinstance(name, ast.Name):
+                        assigned.setdefault(name.id, []).append(unreadable)
         for call in [n for n in nodes if isinstance(n, ast.Call)]:
             callee = call.func.attr if isinstance(call.func, ast.Attribute) else getattr(call.func, "id", "")
             if callee != "call_llm_json":
+                continue
+            if not any(kw.arg == "max_tokens" for kw in call.keywords):
+                caps.append(None)
                 continue
             for kw in call.keywords:
                 if kw.arg != "max_tokens":
@@ -963,6 +981,16 @@ def test_the_cost_changelog_records_the_four_flows():
     ("async def f(n):\n    def g():\n        max_tokens = 4000\n    await call_llm_json(m, max_tokens=max_tokens)\n",
      [None]),
     ("max_tokens = 8000\ncall_llm_json(m, max_tokens=max_tokens)\n", [8000]),
+    ("async def f(caps):\n    max_tokens = 4000\n    for max_tokens in caps:\n"
+     "        await call_llm_json(m, max_tokens=max_tokens)\n", [4000, None]),
+    ("async def f(c):\n    max_tokens = 4000\n    with c as max_tokens:\n"
+     "        await call_llm_json(m, max_tokens=max_tokens)\n", [4000, None]),
+    ("async def f(x):\n    max_tokens = 4000\n    if (max_tokens := budget(x)):\n"
+     "        await call_llm_json(m, max_tokens=max_tokens)\n", [4000, None]),
+    ("async def f():\n    if (max_tokens := 4000):\n        await call_llm_json(m, max_tokens=max_tokens)\n", [4000]),
+    ("async def f():\n    await call_llm_json(m)\n", [None]),
+    ("async def f():\n    await call_llm_json(m, 4000)\n", [None]),
+    ("async def f(opts):\n    await call_llm_json(m, **opts)\n", [None]),
 ])
 def test_the_sent_cap_is_read_from_a_literal_or_its_assignment(source, caps):
     assert _sent_max_tokens(source) == caps
