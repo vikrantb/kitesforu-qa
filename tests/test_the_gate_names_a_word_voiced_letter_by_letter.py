@@ -42,6 +42,8 @@ def test_letters_that_spell_no_nearby_script_word_are_not_a_spelled_word():
     """The recognizer can write a stray run of letters; only a run that joins into the script word there counts."""
     assert spelled_words(["Tova waited by the door."], "Tova waited by the d o door.") == []
     assert spelled_words(["Tova waited. The map was old."], "Tova waited. The map was old. T-O-V-A.") == []
+    # One letter is a word ("a", "I"), never a spelling: it takes two letters in a row.
+    assert spelled_words(["It is a map."], "It a a map.") == []
 
 
 @pytest.fixture(scope="module")
