@@ -8,8 +8,11 @@
 # workers venv's package set (its editable kitesforu-* libraries included) plus qa's declared dependencies.
 #
 # Why a fresh producer tree: the census scripts fall back to the sibling kitesforu-workers checkout, which is shared
-# and can be weeks behind main. This script exports WORKERS_SRC as a `git archive` of workers origin/main (src/ and
-# config/model_catalog.csv), so every run checks qa against the producer as merged, and names the sha it used.
+# and can be weeks behind main. This script fetches workers and exports WORKERS_SRC as a `git archive` of origin/main
+# (src/ and config/model_catalog.csv), so every run checks qa against the producer as merged, and names the sha it used.
+# The same holds for the sibling libraries the workers venv installs editable from shared checkouts (schemas,
+# audiocore, covercore, motioncore): provisioning installs each from its fetched default branch
+# (scripts/sibling_sources.py) and records the shas in <venv>/siblings.txt, which every run prints.
 #
 # usage:
 #   scripts/run-suite.sh --provision     build (or rebuild) the suite venv; needs uv
@@ -30,18 +33,21 @@ provision() {
   command -v uv >/dev/null || { echo "run-suite: --provision needs uv on PATH" >&2; exit 2; }
   local workers_py="$WORKERS_REPO/.venv/bin/python"
   [ -x "$workers_py" ] || { echo "run-suite: no workers venv at $workers_py to take the producer's packages from" >&2; exit 2; }
-  local scratch
+  # Global, and removed on EXIT: a RETURN trap never runs when a failed step exits the script from inside here.
   scratch=$(mktemp -d "${TMPDIR:-/tmp}/qa-suite-provision.XXXXXX")
-  trap 'rm -rf "$scratch"' RETURN
-  uv pip freeze --python "$workers_py" > "$scratch/producer.txt"
+  trap 'rm -rf "$scratch"' EXIT
+  uv pip freeze --python "$workers_py" > "$scratch/frozen.txt"
   "$workers_py" - "$REPO/pyproject.toml" > "$scratch/qa.txt" <<'PY'
 import sys, tomllib
 project = tomllib.load(open(sys.argv[1], "rb"))["project"]
 print("\n".join(project["dependencies"] + project["optional-dependencies"]["dev"]))
 PY
-  [ -s "$scratch/producer.txt" ] && [ -s "$scratch/qa.txt" ] || { echo "run-suite: an empty requirement list" >&2; exit 2; }
+  [ -s "$scratch/frozen.txt" ] && [ -s "$scratch/qa.txt" ] || { echo "run-suite: an empty requirement list" >&2; exit 2; }
   rm -rf "$VENV"
   uv venv -q --python "$("$workers_py" -c 'import sys; print(f"{sys.version_info[0]}.{sys.version_info[1]}")')" "$VENV"
+  "$workers_py" -I "$REPO/scripts/sibling_sources.py" "$scratch/frozen.txt" "$VENV/siblings" \
+    > "$scratch/producer.txt" 2> "$VENV/siblings.txt" || { cat "$VENV/siblings.txt" >&2; exit 2; }
+  sed 's/^/run-suite: sibling /' "$VENV/siblings.txt"
   uv pip install -q --python "$VENV/bin/python" -r "$scratch/producer.txt" -r "$scratch/qa.txt" pytest-xdist
   "$VENV/bin/python" -c 'import importlib.util, sys; sys.exit(importlib.util.find_spec("workers") is not None)' || {
     echo "run-suite: $VENV can import workers by itself; refusing (WORKERS_SRC must decide the producer)" >&2; exit 2; }
@@ -57,6 +63,10 @@ fi
 PY="$VENV/bin/python"
 [ -x "$PY" ] || { echo "run-suite: no suite venv at $VENV — run: scripts/run-suite.sh --provision" >&2; exit 2; }
 
+case "$WORKERS_REF" in
+  origin/*) git -C "$WORKERS_REPO" fetch -q origin "${WORKERS_REF#origin/}" \
+              || echo "run-suite: could not fetch $WORKERS_REF; using the copy $WORKERS_REPO already has" >&2 ;;
+esac
 sha=$(git -C "$WORKERS_REPO" rev-parse --verify --quiet "${WORKERS_REF}^{commit}") \
   || { echo "run-suite: no ref $WORKERS_REF in $WORKERS_REPO" >&2; exit 2; }
 tree=$(mktemp -d "${TMPDIR:-/tmp}/qa-suite-workers.XXXXXX")
@@ -64,6 +74,8 @@ trap 'rm -rf "$tree"' EXIT
 git -C "$WORKERS_REPO" archive "$sha" -- src config/model_catalog.csv | tar -x -C "$tree"
 [ -f "$tree/src/workers/__init__.py" ] || { echo "run-suite: the archive of $sha holds no src/workers" >&2; exit 2; }
 echo "run-suite: producer = kitesforu-workers $sha ($WORKERS_REF, $(git -C "$WORKERS_REPO" log -1 --format=%cs "$sha")); interpreter = $PY"
+if [ -s "$VENV/siblings.txt" ]; then sed 's/^/run-suite: sibling /' "$VENV/siblings.txt"
+else echo "run-suite: $VENV names no sibling shas (provisioned before sibling_sources.py): re-run --provision" >&2; fi
 
 cd "$REPO"
 set +e
