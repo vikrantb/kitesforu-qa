@@ -30,6 +30,13 @@ def test_an_all_caps_readout_spelled_as_an_initialism_is_named():
     assert spelled_words(turns, "Status board: H-A-B seal in two M-I-N. Move now.") == ["hab", "min"]
 
 
+def test_words_spelled_back_to_back_are_each_named():
+    """A readout's all-caps words, spelled with no break between them, and a letter that starts no word."""
+    turns = ["Hatch HAB O2 at eleven.", "Eleven MIN SEAL NOW."]
+    heard = "Hatch H-A-B-O 2 at eleven. Eleven M-I-N-S-E-A-L now."
+    assert spelled_words(turns, heard) == ["hab", "min", "seal"]
+
+
 def test_a_clean_take_names_nothing():
     assert spelled_words(TURNS, CLEAN) == []
 
