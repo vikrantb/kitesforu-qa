@@ -1,0 +1,100 @@
+"""Counts the insertions a speech recognizer hears that are the stammers and directed laughs or sighs the producer adds.
+
+The producer voices a line with delivery its stored script does not carry. On the streaming path a line can be sent
+with a stammer on its opening word ("It's— it's not ..."; ``kitesforu-workers``
+``common/disfluency_injector.inject_disfluency_single_line``, called by ``stages/audio/tts_dispatcher``), and the
+voice director adds performed tags (``[laugh]``, ``[sigh]``) that a recognizer writes as "heh" or "ah". The
+pronunciation check scores its transcript against the script, so each is an insertion, though no word was invented.
+Only what the producer injects is given back:
+
+* a stammer: a turn's OPENING word, heard twice in a row, on a turn the injector may touch (not the Narrator's, six
+  or more words, in a genre it injects into when the record names one). One per run, so a voice that loops the word
+  still counts the other repeats; a doubled word anywhere else, or one the script does not have there, still counts;
+* a laugh or sigh: a token a recognizer writes for one ("heh" for a laugh, "huh" or "hmm" for a sigh), once per run.
+  Hesitations ("um", "uh") are not given back: the producer never injects them.
+
+A spelled-out word ("M-A-R-A" for "Mara.") is neither: those letters are a defect a listener hears, and still count.
+Tokens are normalised and aligned as ``number_spelling`` does, and no stretch gives back more than it inserted.
+"""
+from __future__ import annotations
+
+from difflib import SequenceMatcher
+from typing import Iterable, Optional
+
+from kitesforu_qa.number_spelling import normalised_words
+
+#: What a recognizer writes for a directed laugh or sigh. "huh", "hmm" and "mm" are how it writes a [sigh] the voice
+#: director placed mid-sentence, so they stay beside the laughs.
+LAUGHS_AND_SIGHS = frozenset("heh hehe ha hah haha hahaha ah ahh aah huh hmm mm mmm".split())
+
+#: The genres the producer's injector stammers in (``disfluency_injector._INJECTION_ALLOWED_GENRES``: the fiction
+#: genres plus comedy). A record that names another genre gets no stammer given back.
+STAMMER_GENRES = frozenset({
+    "horror", "psychological_horror", "drama", "mystery", "romance", "thriller", "fiction", "storytelling", "story",
+    "scifi", "sci-fi", "fantasy", "bedtime", "true_crime", "true-crime", "supernatural", "comedy", "standup",
+})
+
+#: The injector leaves a line alone below this many words.
+STAMMER_MIN_WORDS = 6
+
+
+def delivery_insertions(turns: Iterable[tuple[str, str]], heard: str, genre: Optional[str] = None) -> int:
+    """The insertions in ``heard`` against the turns' text that are an injected stammer or a directed laugh or sigh.
+    ``turns`` are ``(speaker, text)``; ``genre`` is the job's, or None when the record names none."""
+    ref: list[str] = []
+    openings: set[int] = set()
+    for speaker, text in turns:
+        words = normalised_words(text)
+        if words and _may_stammer(speaker, text, genre):
+            openings.add(len(ref))
+        ref.extend(words)
+    hyp = normalised_words(heard)
+    stammer_run = _runs(hyp, lambda a, b: a == b, min_length=2)
+    laugh_run = _runs(hyp, lambda a, b: a in LAUGHS_AND_SIGHS and b in LAUGHS_AND_SIGHS, min_length=1,
+                      member=LAUGHS_AND_SIGHS)
+    given_back = 0
+    counted: set[tuple[str, int]] = set()
+    for tag, i1, i2, j1, j2 in SequenceMatcher(None, ref, hyp, autojunk=False).get_opcodes():
+        inserted = (j2 - j1) - (i2 - i1)
+        if tag not in ("insert", "replace") or inserted <= 0:
+            continue
+        openings_here = {_without_apostrophes(ref[k]) for k in openings if i1 - 1 <= k <= i2 and k < len(ref)}
+        delivery = 0
+        for j in range(j1, j2):
+            if j in stammer_run and _without_apostrophes(hyp[j]) in openings_here:
+                key = ("stammer", stammer_run[j])
+            elif j in laugh_run:
+                key = ("laugh", laugh_run[j])
+            else:
+                continue
+            if key not in counted:
+                counted.add(key)
+                delivery += 1
+        given_back += min(delivery, inserted)
+    return given_back
+
+
+def _may_stammer(speaker: str, text: str, genre: Optional[str]) -> bool:
+    """Whether the injector may stammer this turn, as far as the record tells."""
+    if (speaker or "").strip() == "Narrator" or len(text.split()) < STAMMER_MIN_WORDS:
+        return False
+    return genre is None or genre.strip().lower() in STAMMER_GENRES
+
+
+def _without_apostrophes(word: str) -> str:
+    """A script's curly "It’s" is "its" once normalised, and a recognizer writes "it's": the same word."""
+    return word.replace("'", "")
+
+
+def _runs(words: list[str], same_run, min_length: int, member: Optional[frozenset] = None) -> dict[int, int]:
+    """Each position in a run of at least ``min_length`` words, mapped to the run's first position. Neighbours share a
+    run when ``same_run(previous, word)``; with ``member``, only those words form runs."""
+    runs: dict[int, int] = {}
+    start = 0
+    for j in range(1, len(words) + 1):
+        if j < len(words) and same_run(words[j - 1], words[j]):
+            continue
+        if j - start >= min_length and (member is None or words[start] in member):
+            runs.update({k: start for k in range(start, j)})
+        start = j
+    return runs
