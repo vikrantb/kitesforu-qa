@@ -76,3 +76,12 @@ def test_the_cents_reading_is_given_back_only_when_cents_is_heard(heard, extra):
 @pytest.mark.parametrize("written, words", [("$1,999.99", 12), ("€2.50", 5), ("4.99", 4), ("$1.5", 4)])
 def test_only_money_with_two_decimals_has_a_cents_reading(written, words):
     assert spoken_word_count(written) == words
+
+
+def test_one_heard_cents_lends_the_longer_reading_to_one_price_only():
+    # A short-form price, two stray words, then a price read in full: one "cents", so one price reads long.
+    heard = "only four ninety nine dollars two two three dollars and forty nine cents today"
+    assert spelled_number_insertions("Only $4.99, $3.49 today.", heard) == 9
+    # Both prices read in full: both "cents" are heard and both read long, nothing counted as stray.
+    heard = "only four dollars and ninety nine cents three dollars and forty nine cents today"
+    assert spelled_number_insertions("Only $4.99, $3.49 today.", heard) == 10
