@@ -682,13 +682,13 @@ def _spelled_word_issues(d: dict[str, Any]) -> list[dict[str, str]]:
 
 def _spelled_number_insertions(d: dict[str, Any], pron: dict[str, Any]) -> int:
     """The check's insertions that are a digit-written number of the script heard spelled out, from its stored
-    transcript against the script's turns written as the producer's reference (``_transcript``); 0 when either is
-    missing."""
+    transcript against the script's turns with no speaker labels, as the producer's reference (``spoken_reference``)
+    writes them; 0 when either is missing."""
     from kitesforu_qa.harness import Artifact
     from kitesforu_qa.number_spelling import spelled_number_insertions
 
     heard = pron.get("transcript")
-    script = _transcript(Artifact.from_doc(d))["text"]
+    script = "\n".join(said.strip() for _, said in Artifact.from_doc(d).turns if said.strip())
     if not isinstance(heard, str) or not heard.strip() or not script.strip():
         return 0
     return spelled_number_insertions(script, heard)
