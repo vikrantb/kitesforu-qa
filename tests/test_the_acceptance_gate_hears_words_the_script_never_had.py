@@ -112,3 +112,20 @@ def test_number_words_beyond_what_the_digits_spell_are_still_a_major(gate, trans
 @pytest.mark.parametrize("reference, flagged", [(125, True), (126, False)])
 def test_the_share_floor_is_four_percent_of_the_script(gate, reference, flagged):
     assert bool(gate._spoken_not_written_issues(_doc(insertions=5, word_count_reference=reference))) is flagged
+
+
+# A turn that opens on a digit-written number: a speaker label in front of it would sit in the stretch the recognizer
+# spelled out, where the producer's reference (``spoken_reference``: no speaker labels) has none.
+OPENS_ON_A_NUMBER = [{"speaker": "Host", "text": "The fair drew a crowd."},
+                     {"speaker": "Guest", "text": "3,500 people came."}]
+SAID_OPENING_NUMBER = "The fair drew a crowd. Three thousand five hundred people came."
+
+
+def test_the_spelled_numbers_are_counted_against_the_script_with_no_speaker_labels(gate):
+    from kitesforu_qa.number_spelling import spelled_number_insertions
+
+    doc = {**_doc(insertions=3, word_count_reference=8, transcript=SAID_OPENING_NUMBER),
+           "outputs": {"script": {"dialogue": OPENS_ON_A_NUMBER}}}
+    unlabelled = "The fair drew a crowd. 3,500 people came."
+    assert spelled_number_insertions(unlabelled, SAID_OPENING_NUMBER) == 3
+    assert gate._spelled_number_insertions(doc, doc["stages"]["job-audio"]["qa"]["pronunciation"]) == 3
