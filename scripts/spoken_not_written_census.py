@@ -8,7 +8,8 @@ give-backs shows up here by running this on both arms. It prints how many jobs w
 judged: a zero among jobs with no transcript says nothing about what was heard.
 
 ``created_at`` is mixed-type in ``podcast_jobs``; the range filter returns only the rows that hold a timestamp.
-Rows owned by a user id starting with "test" are our own traffic and are counted apart.
+Rows owned by a user id starting with "test" are our own traffic and are counted apart; ``owners``
+is how many different accounts the other rows come from.
 """
 from __future__ import annotations
 
@@ -46,11 +47,12 @@ def judge(job: dict[str, Any]) -> dict[str, Any] | None:
 
 def summarize(jobs: list[tuple[str, dict[str, Any]]]) -> dict[str, Any]:
     """The counts over (id, job) pairs, our own test traffic apart from everyone else's."""
-    groups = {who: {"scanned": 0, "judged": 0, "spoken_not_written": 0, "spelled_out": 0, "given_back_jobs": 0,
+    groups = {who: {"owners": set(), "scanned": 0, "judged": 0, "spoken_not_written": 0, "spelled_out": 0, "given_back_jobs": 0,
                     "flagged": []} for who in ("users", "test")}
     for job_id, job in jobs:
         group = groups["test" if str(job.get("user_id") or "").startswith("test") else "users"]
         group["scanned"] += 1
+        group["owners"].add(str(job.get("user_id") or ""))
         row = judge(job)
         if row is None:
             continue
@@ -60,6 +62,8 @@ def summarize(jobs: list[tuple[str, dict[str, Any]]]) -> dict[str, Any]:
         group["given_back_jobs"] += bool(row["numbers_spelled"] or row["delivery"])
         if row["spoken_not_written"] or row["spelled_out"]:
             group["flagged"].append({"job": job_id[:8], **row})
+    for group in groups.values():
+        group["owners"] = len(group["owners"])
     return groups
 
 

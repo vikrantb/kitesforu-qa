@@ -57,3 +57,8 @@ def test_our_own_test_traffic_is_counted_apart(census):
     groups = census.summarize([("a" * 12, _job(user="test_user_1", insertions=13)), ("b" * 12, _job())])
     assert (groups["test"]["spoken_not_written"], groups["users"]["spoken_not_written"]) == (1, 0)
     assert (groups["test"]["judged"], groups["users"]["judged"]) == (1, 1)
+
+
+def test_one_busy_account_is_one_owner(census):
+    users = census.summarize([("a" * 12, _job()), ("b" * 12, _job()), ("c" * 12, _job(user="u2"))])["users"]
+    assert (users["scanned"], users["owners"]) == (3, 2)
