@@ -697,12 +697,13 @@ def pix_fmt_yuv420p(art):
 
 
 def _color_ranges(path: str) -> set[str] | None:
-    """The color ranges the H.264 stream's own headers state, over the whole file; None when it has no such header. The
+    """The color ranges an H.264 stream's own headers state, over the whole file; None when they could not all be read. The
     container states one range, and a decoder names the first one, so neither shows a piece that was encoded
-    differently. Reads those headers only (unit type 7), nothing is decoded."""
+    differently. Reads those headers only (unit type 7), nothing is decoded. ``-xerror`` makes ffmpeg fail on a damaged
+    or cut-off file, which it would otherwise read in part and call a success."""
     try:
         out = subprocess.run(
-            ["ffmpeg", "-nostdin", "-hide_banner", "-i", path, "-map", "0:v:0", "-c", "copy", "-bsf:v",
+            ["ffmpeg", "-nostdin", "-hide_banner", "-xerror", "-i", path, "-map", "0:v:0", "-c", "copy", "-bsf:v",
              "filter_units=pass_types=7,trace_headers", "-f", "null", "-"],
             capture_output=True, text=True, errors="replace", timeout=300,
         )
@@ -718,9 +719,13 @@ def _color_ranges(path: str) -> set[str] | None:
 def one_color_range(art):
     "Every piece of the video has the same color range, so the picture does not change brightness at a join."
     _require_video(art)
+    streams = _probe_streams(art.video_path)
+    codec = _video_stream(streams).get("codec_name") if streams else None
+    if codec != "h264":
+        skip(f"not a readable H.264 video (codec {codec!r})")
     ranges = _color_ranges(art.video_path)
     if ranges is None:
-        skip("no H.264 header states a color range")
+        skip("its H.264 headers could not all be read")
     return len(ranges) == 1, f"color ranges in the file: {', '.join(sorted(ranges))}"
 
 

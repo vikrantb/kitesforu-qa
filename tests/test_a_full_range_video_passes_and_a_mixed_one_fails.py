@@ -1,6 +1,7 @@
 """A full-range video is a good video; a video that holds both ranges is not."""
 from __future__ import annotations
 
+import shutil
 import subprocess
 from types import SimpleNamespace
 
@@ -8,6 +9,8 @@ import pytest
 
 from kitesforu_qa.harness.checks import video_sync
 from kitesforu_qa.harness.check import _Skip
+
+pytestmark = pytest.mark.skipif(not (shutil.which("ffmpeg") and shutil.which("ffprobe")), reason="ffmpeg/ffprobe required")
 
 LIMITED = ["-vf", "format=yuv420p", "-color_range", "tv"]
 FULL = ["-vf", "scale=out_range=full,format=yuv420p", "-color_range", "pc"]
@@ -59,3 +62,29 @@ def test_a_file_that_cannot_be_read_is_skipped_not_passed(tmp_path):
     path.write_bytes(b"not a video")
     with pytest.raises(_Skip):
         video_sync.one_color_range(_art(path))
+
+
+def test_a_cut_off_file_is_skipped_not_passed(tmp_path):
+    joined = _joined(tmp_path, _piece(tmp_path / "a.mp4", LIMITED), _piece(tmp_path / "b.mp4", FULL))
+    whole = tmp_path / "faststart.mp4"
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", str(joined), "-c", "copy", "-movflags", "+faststart", str(whole)],
+                   check=True)
+    cut = tmp_path / "cut.mp4"
+    cut.write_bytes(whole.read_bytes()[: whole.stat().st_size * 4 // 10])
+    with pytest.raises(_Skip):
+        video_sync.one_color_range(_art(cut))
+
+
+def test_a_video_that_is_not_h264_is_skipped(tmp_path):
+    path = tmp_path / "a.mp4"
+    made = subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=320x180:d=1:r=30", "-c:v", "libx265",
+                           "-pix_fmt", "yuv420p", str(path)], capture_output=True)
+    if made.returncode:
+        pytest.skip("this ffmpeg has no libx265")
+    with pytest.raises(_Skip, match="hevc"):
+        video_sync.one_color_range(_art(path))
+
+
+def test_the_range_check_is_registered():
+    from kitesforu_qa.harness.check import checks_for
+    assert "video_sync.one_color_range" in {c.id for c in checks_for("video_sync")}
