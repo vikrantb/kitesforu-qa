@@ -64,15 +64,41 @@ def test_a_file_that_cannot_be_read_is_skipped_not_passed(tmp_path):
         video_sync.one_color_range(_art(path))
 
 
-def test_a_cut_off_file_is_skipped_not_passed(tmp_path):
+def _cut_before_its_full_range_half(tmp_path, sound):
     joined = _joined(tmp_path, _piece(tmp_path / "a.mp4", LIMITED), _piece(tmp_path / "b.mp4", FULL))
     whole = tmp_path / "faststart.mp4"
-    subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", str(joined), "-c", "copy", "-movflags", "+faststart", str(whole)],
-                   check=True)
-    cut = tmp_path / "cut.mp4"
-    cut.write_bytes(whole.read_bytes()[: whole.stat().st_size * 4 // 10])
-    with pytest.raises(_Skip):
-        video_sync.one_color_range(_art(cut))
+    tone = ["-f", "lavfi", "-i", "sine=d=2", "-c:a", "aac", "-shortest"] if sound else []
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", str(joined), *tone[:4], "-c:v", "copy", *tone[4:], "-movflags",
+                    "+faststart", str(whole)], check=True)
+    assert video_sync._color_ranges(str(whole)) == {"full", "limited"}
+    data = whole.read_bytes()
+    for tenths_of_a_percent in range(200, 480, 10):
+        cut = tmp_path / f"cut{tenths_of_a_percent}.mp4"
+        cut.write_bytes(data[: len(data) * tenths_of_a_percent // 1000])
+        yield cut
+
+
+@pytest.mark.parametrize("sound", [False, True], ids=["silent", "with-sound"])
+def test_a_cut_off_file_is_skipped_not_passed(tmp_path, sound):
+    for cut in _cut_before_its_full_range_half(tmp_path, sound):
+        with pytest.raises(_Skip):
+            video_sync.one_color_range(_art(cut))
+
+
+def test_a_damaged_mixed_file_never_passes(tmp_path):
+    joined = _joined(tmp_path, _piece(tmp_path / "a.mp4", LIMITED), _piece(tmp_path / "b.mp4", FULL))
+    data = joined.read_bytes()
+    start, end = data.find(b"mdat") + 4, data.find(b"moov")
+    assert 0 < start < end
+    for percent in range(5, 92, 2):
+        at = start + (end - start) * percent // 100
+        damaged = tmp_path / "damaged.mp4"
+        damaged.write_bytes(data[:at] + b"\xff" * min(4000, end - at - 4) + data[min(at + 4000, end - 4):])
+        try:
+            passed, _evidence = video_sync.one_color_range(_art(damaged))
+        except _Skip:
+            continue
+        assert not passed, f"damaged at {percent}% passed"
 
 
 def test_a_video_that_is_not_h264_is_skipped(tmp_path):

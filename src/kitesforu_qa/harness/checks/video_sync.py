@@ -700,7 +700,7 @@ def _color_ranges(path: str) -> set[str] | None:
     """The color ranges an H.264 stream's own headers state, over the whole file; None when they could not all be read. The
     container states one range, and a decoder names the first one, so neither shows a piece that was encoded
     differently. Reads those headers only (unit type 7), nothing is decoded. ``-xerror`` makes ffmpeg fail on a damaged
-    or cut-off file, which it would otherwise read in part and call a success."""
+    file, which it would otherwise read in part and call a success; a cut inside a sound packet it only warns about."""
     try:
         out = subprocess.run(
             ["ffmpeg", "-nostdin", "-hide_banner", "-xerror", "-i", path, "-map", "0:v:0", "-c", "copy", "-bsf:v",
@@ -712,7 +712,8 @@ def _color_ranges(path: str) -> set[str] | None:
     found: set[str] = set()
     for header in out.stderr.split("Sequence Parameter Set")[1:]:
         found.add("full" if re.search(r"video_full_range_flag\s+1 = 1", header) else "limited")
-    return found if out.returncode == 0 and found else None
+    was_read_in_full = out.returncode == 0 and not re.search(r"partial file|Packet corrupt", out.stderr)
+    return found if was_read_in_full and found else None
 
 
 @check("video_sync.one_color_range", dimension=_DIMENSION, severity="medium")
