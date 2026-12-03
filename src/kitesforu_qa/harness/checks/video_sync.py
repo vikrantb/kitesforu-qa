@@ -24,6 +24,7 @@ Data shapes (read from the real worker pipeline — see kitesforu-workers/stages
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 from typing import Any
 
@@ -683,7 +684,7 @@ def fps_is_target(art):
 
 @check("video_sync.pix_fmt_yuv420p", dimension=_DIMENSION, severity="medium")
 def pix_fmt_yuv420p(art):
-    "Video pixel format is yuv420p (web/Safari compatible)."
+    "Video pixel format is 8-bit 4:2:0, limited or full range (web/Safari compatible)."
     _require_video(art)
     streams = _probe_streams(art.video_path)
     if streams is None:
@@ -691,7 +692,42 @@ def pix_fmt_yuv420p(art):
     pf = _video_stream(streams).get("pix_fmt")
     if not pf:
         skip("no pix_fmt on video stream")
-    return pf == "yuv420p", f"pix_fmt {pf!r} (need yuv420p)"
+    # ffprobe names the same 4:2:0 layout yuvj420p when its range is full.
+    return pf in ("yuv420p", "yuvj420p"), f"pix_fmt {pf!r} (need yuv420p, limited or full range)"
+
+
+def _color_ranges(path: str) -> set[str] | None:
+    """The color ranges an H.264 stream's own headers state, over the whole file; None when they could not all be read. The
+    container states one range, and a decoder names the first one, so neither shows a piece that was encoded
+    differently. Reads those headers only (unit type 7), nothing is decoded. ``-xerror`` makes ffmpeg fail on a damaged
+    file, which it would otherwise read in part and call a success; a cut inside a sound packet it only warns about."""
+    try:
+        out = subprocess.run(
+            ["ffmpeg", "-nostdin", "-hide_banner", "-xerror", "-i", path, "-map", "0:v:0", "-c", "copy", "-bsf:v",
+             "filter_units=pass_types=7,trace_headers", "-f", "null", "-"],
+            capture_output=True, text=True, errors="replace", timeout=300,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    found: set[str] = set()
+    for header in out.stderr.split("Sequence Parameter Set")[1:]:
+        found.add("full" if re.search(r"video_full_range_flag\s+1 = 1", header) else "limited")
+    was_read_in_full = out.returncode == 0 and not re.search(r"partial file|Packet corrupt", out.stderr)
+    return found if was_read_in_full and found else None
+
+
+@check("video_sync.one_color_range", dimension=_DIMENSION, severity="medium")
+def one_color_range(art):
+    "Every piece of the video has the same color range, so the picture does not change brightness at a join."
+    _require_video(art)
+    streams = _probe_streams(art.video_path)
+    codec = _video_stream(streams).get("codec_name") if streams else None
+    if codec != "h264":
+        skip(f"not a readable H.264 video (codec {codec!r})")
+    ranges = _color_ranges(art.video_path)
+    if ranges is None:
+        skip("its H.264 headers could not all be read")
+    return len(ranges) == 1, f"color ranges in the file: {', '.join(sorted(ranges))}"
 
 
 @check("video_sync.codec_h264", dimension=_DIMENSION, severity="high")
