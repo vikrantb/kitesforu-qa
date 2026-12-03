@@ -49,6 +49,7 @@ from typing import Any
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT / "src"))
 
+from kitesforu_qa.bucket_address import bucket_address  # noqa: E402
 from kitesforu_qa.harness.artifact import Artifact  # noqa: E402
 from kitesforu_qa.harness.quality_matrix import (  # noqa: E402
     CONTENT_CLASS_COURSE,
@@ -200,7 +201,7 @@ def score_all(
 
 def resolve_audio(doc: dict[str, Any], work_dir: str) -> str | None:
     """Local audio path for an EPISODE/COURSE job — downloads ``outputs.audio_url`` via ``gsutil``
-    when it's a ``gs://`` URI (the SAME technique ``resolve_video`` uses; duplicated here rather than
+    when it's a ``gs://`` URI or a bucket's web address (the SAME technique ``resolve_video`` uses; duplicated here rather than
     imported since ``short_scorecard.py`` has no audio resolver of its own — its ``--audio`` flag only
     accepts an already-local path). Returns ``None`` (never raises) when unresolvable — the
     audio-mix/music-sfx dimensions then degrade to an honest skip rather than crash the whole run.
@@ -214,11 +215,12 @@ def resolve_audio(doc: dict[str, Any], work_dir: str) -> str | None:
     if not uri:
         return None
     uri = str(uri)
-    if not uri.startswith("gs://"):
+    address = bucket_address(uri)
+    if address is None:
         return uri if os.path.exists(uri) else None
-    dest = os.path.join(work_dir, os.path.basename(uri) or "episode_audio.mp3")
+    dest = os.path.join(work_dir, os.path.basename(address) or "episode_audio.mp3")
     try:
-        subprocess.run(["gsutil", "-q", "cp", uri, dest], check=True, timeout=180)
+        subprocess.run(["gsutil", "-q", "cp", address, dest], check=True, timeout=180)
         return dest
     except Exception as exc:  # noqa: BLE001 — degrade, don't crash the whole run
         print(f"warning: gsutil cp failed for audio {uri}: {exc}", file=sys.stderr)

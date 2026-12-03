@@ -100,6 +100,20 @@ def test_resolve_audio_gs_uri_downloads_via_gsutil(qm, tmp_path, monkeypatch) ->
     assert calls and calls[0][0] == "gsutil"
 
 
+def test_resolve_audio_downloads_the_web_address_a_delivered_episode_has(qm, tmp_path, monkeypatch) -> None:
+    calls = []
+
+    def fake_run(cmd, **kwargs):
+        calls.append(cmd)
+        Path(cmd[-1]).write_bytes(b"downloaded")
+        return subprocess.CompletedProcess(cmd, 0)
+
+    monkeypatch.setattr(qm.subprocess, "run", fake_run)
+    doc = {"outputs": {"audio_url": "https://storage.googleapis.com/bucket/ep.mp3?X-Goog-Signature=abc"}}
+    assert qm.resolve_audio(doc, str(tmp_path)) == str(tmp_path / "ep.mp3")
+    assert calls == [["gsutil", "-q", "cp", "gs://bucket/ep.mp3", str(tmp_path / "ep.mp3")]]
+
+
 def test_resolve_audio_gs_uri_failure_degrades_to_none(qm, tmp_path, monkeypatch, capsys) -> None:
     def failing_run(cmd, **kwargs):
         raise RuntimeError("simulated gsutil auth failure")
