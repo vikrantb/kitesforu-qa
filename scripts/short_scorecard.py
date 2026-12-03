@@ -33,6 +33,7 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
+from kitesforu_qa.bucket_address import bucket_address  # noqa: E402
 from kitesforu_qa.harness.artifact import Artifact  # noqa: E402
 from kitesforu_qa.scorecard import ScorecardConfig, score_short  # noqa: E402
 
@@ -53,19 +54,20 @@ def fetch_job_doc(project: str, job_id: str) -> dict[str, Any]:
 
 
 def resolve_video(video: str | None, doc: dict[str, Any], work_dir: str) -> str | None:
-    """Return a LOCAL filesystem path to the rendered MP4, downloading a ``gs://`` URI via
-    ``gsutil`` if needed. Falls back to the doc's own ``visual.video_burned_url``/``video_url``
+    """Return a LOCAL filesystem path to the rendered MP4, downloading a ``gs://`` URI or a bucket's web address
+    via ``gsutil`` if needed. Falls back to the doc's own ``visual.video_burned_url``/``video_url``
     when ``--video`` isn't passed. Returns ``None`` (never raises) when no video can be resolved —
     the video-dependent axes then degrade honestly rather than crash the whole run."""
     uri = video or (doc.get("visual") or {}).get("video_burned_url") or (doc.get("visual") or {}).get("video_url")
     if not uri:
         return None
     uri = str(uri)
-    if not uri.startswith("gs://"):
+    address = bucket_address(uri)
+    if address is None:
         return uri if os.path.exists(uri) else None
-    dest = os.path.join(work_dir, os.path.basename(uri) or "episode_video.mp4")
+    dest = os.path.join(work_dir, os.path.basename(address) or "episode_video.mp4")
     try:
-        subprocess.run(["gsutil", "-q", "cp", uri, dest], check=True, timeout=180)
+        subprocess.run(["gsutil", "-q", "cp", address, dest], check=True, timeout=180)
         return dest
     except Exception as exc:  # noqa: BLE001 — degrade, don't crash the whole scorecard run
         print(f"warning: gsutil cp failed for {uri}: {exc}", file=sys.stderr)

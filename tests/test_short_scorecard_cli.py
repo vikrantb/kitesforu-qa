@@ -71,6 +71,20 @@ def test_resolve_video_falls_back_to_doc_video_burned_url(sc, tmp_path, monkeypa
     assert calls and calls[0][0] == "gsutil"
 
 
+def test_resolve_video_downloads_the_web_address_a_delivered_video_has(sc, tmp_path, monkeypatch) -> None:
+    calls = []
+
+    def fake_run(cmd, **kwargs):
+        calls.append(cmd)
+        Path(cmd[-1]).write_bytes(b"fake")
+        return subprocess.CompletedProcess(cmd, 0)
+
+    monkeypatch.setattr(sc.subprocess, "run", fake_run)
+    doc = {"visual": {"video_url": "https://storage.googleapis.com/bucket/path/episode_video.mp4"}}
+    assert sc.resolve_video(None, doc, str(tmp_path)) == str(tmp_path / "episode_video.mp4")
+    assert calls == [["gsutil", "-q", "cp", "gs://bucket/path/episode_video.mp4", str(tmp_path / "episode_video.mp4")]]
+
+
 def test_resolve_video_gsutil_failure_returns_none_not_raise(sc, tmp_path, monkeypatch) -> None:
     def failing_run(cmd, **kwargs):
         raise subprocess.CalledProcessError(1, cmd)
