@@ -114,3 +114,22 @@ def test_a_video_that_is_not_h264_is_skipped(tmp_path):
 def test_the_range_check_is_registered():
     from kitesforu_qa.harness.check import checks_for
     assert "video_sync.one_color_range" in {c.id for c in checks_for("video_sync")}
+
+
+def test_a_whole_video_named_partial_file_is_read(tmp_path):
+    named = tmp_path / "partial file.mp4"
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", str(_piece(tmp_path / "a.mp4", LIMITED)), "-c", "copy",
+                    "-metadata", "title=partial file", "-metadata", "comment=Packet corrupt", str(named)], check=True)
+    assert video_sync.one_color_range(_art(named)) == (True, "color ranges in the file: limited")
+
+
+def test_a_cut_off_matroska_file_is_skipped_not_passed(tmp_path):
+    whole = tmp_path / "whole.mkv"
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", str(_piece(tmp_path / "a.mp4", LIMITED)), "-c", "copy", str(whole)],
+                   check=True)
+    assert video_sync._color_ranges(str(whole)) == {"limited"}  # CONTROL: the whole file is read
+    data = whole.read_bytes()
+    cut = tmp_path / "cut.mkv"
+    cut.write_bytes(data[: len(data) * 6 // 10])
+    with pytest.raises(_Skip):
+        video_sync.one_color_range(_art(cut))
