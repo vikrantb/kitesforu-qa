@@ -696,6 +696,11 @@ def pix_fmt_yuv420p(art):
     return pf in ("yuv420p", "yuvj420p"), f"pix_fmt {pf!r} (need yuv420p, limited or full range)"
 
 
+# A fault ffmpeg reports while reading the file: its own log line, tagged with the reader ("[matroska,webm @ 0x…]").
+# The file's path and its metadata ("title : partial file") are printed in the same stderr, untagged.
+_READ_FAULT = re.compile(r"^\[[^\]\n]+ @ 0x[0-9a-f]+\] .*(?:partial file|Packet corrupt|File ended prematurely)", re.M)
+
+
 def _color_ranges(path: str) -> set[str] | None:
     """The color ranges an H.264 stream's own headers state, over the whole file; None when they could not all be read. The
     container states one range, and a decoder names the first one, so neither shows a piece that was encoded
@@ -712,7 +717,7 @@ def _color_ranges(path: str) -> set[str] | None:
     found: set[str] = set()
     for header in out.stderr.split("Sequence Parameter Set")[1:]:
         found.add("full" if re.search(r"video_full_range_flag\s+1 = 1", header) else "limited")
-    was_read_in_full = out.returncode == 0 and not re.search(r"partial file|Packet corrupt", out.stderr)
+    was_read_in_full = out.returncode == 0 and not _READ_FAULT.search(out.stderr)
     return found if was_read_in_full and found else None
 
 
