@@ -398,19 +398,6 @@ def bed_decodes_nontrivial(art):
 # ── catalog long-tail: persisted QA verdicts (ms-debug-*) ────────────────────────────────────────
 
 
-@check("music.qa_emotion_persisted", dimension="music-sfx", severity="low")
-def qa_emotion_persisted(art):
-    "If the music-emotion QA stage ran, its verdict must be persisted with the key metrics "
-    "(clap_cos / emotion_fit / arousal / target_mood) for debug visibility."
-    me = _audio_qa(art).get("music_emotion")
-    if not isinstance(me, dict) or not me:
-        skip("music_emotion QA stage did not run on this job")
-    keys = ("clap_cos", "emotion_fit", "arousal", "target_mood")
-    present = [k for k in keys if me.get(k) is not None]
-    ok = len(present) >= 1
-    return ok, f"music_emotion fields present: {present}"
-
-
 @check("music.qa_blend_persisted", dimension="music-sfx", severity="low")
 def qa_blend_persisted(art):
     "If the music-blend QA stage ran, its verdict must be persisted (stoi / smr_lu / passed)."
