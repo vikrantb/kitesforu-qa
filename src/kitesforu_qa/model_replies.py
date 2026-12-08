@@ -71,13 +71,14 @@ def _post(url: str, credential: str, body: dict, timeout: float) -> dict:
 
 def vertex_gemini_reply(prompt: str, model: str, *, system: str | None = None, max_output_tokens: int = 8000,
                         temperature: float = 0, json_reply: bool = False, timeout: float = 240,
-                        token: str | None = None) -> ModelReply:
+                        token: str | None = None, earlier_turns: list[dict] | None = None) -> ModelReply:
     """Gemini ``model``'s reply to ``prompt`` on Vertex AI. ``system`` becomes the system instruction; ``json_reply``
-    asks for a JSON body. Without either, the request is the one ``story_judge.py`` has always sent."""
+    asks for a JSON body; ``earlier_turns`` (Vertex ``contents`` entries) come before ``prompt``. Without any of them,
+    the request is the one ``story_judge.py`` has always sent."""
     url = (f"https://{VERTEX_LOCATION}-aiplatform.googleapis.com/v1/projects/{VERTEX_PROJECT}"
            f"/locations/{VERTEX_LOCATION}/publishers/google/models/{model}:generateContent")
     body: dict[str, Any] = {
-        "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+        "contents": [*(earlier_turns or []), {"role": "user", "parts": [{"text": prompt}]}],
         # temperature 0 — a critic that returns a different verdict each run is not a measurement.
         "generationConfig": {"maxOutputTokens": max_output_tokens, "temperature": temperature},
     }

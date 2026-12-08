@@ -81,7 +81,7 @@ class FakeModels:
             body = json.loads(request.body)
             with self._lock:
                 self.sent.append((request.url, dict(request.headers), body))
-                key = json.dumps(body, sort_keys=True)
+                key = self._attempt_key(request.url, body)
                 self.attempts[key] = self.attempts.get(key, 0) + 1
                 attempt = self.attempts[key]
             status, reply = self._respond(request.url, body, attempt)
@@ -94,6 +94,15 @@ class FakeModels:
             return response
 
         monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", send)
+
+    @staticmethod
+    def _attempt_key(url: str, body: dict) -> str:
+        """The nth time one packet is asked (a retry's body differs from the first ask's); any other request is
+        keyed by its whole body."""
+        try:
+            return f"{url} {sent_packet(url, body)['packet_id']}"
+        except (KeyError, IndexError, TypeError, ValueError):
+            return json.dumps(body, sort_keys=True)
 
     def packet_ids(self) -> list[str]:
         return sorted(sent_packet(url, body)["packet_id"] for url, _, body in self.sent)
@@ -166,6 +175,34 @@ def test_a_refused_reply_is_asked_once_more(tmp_path, monkeypatch, credentials, 
     assert judge(fixtures, family) == 0
     assert sorted(p.stem for p in (run_dir / "answers").glob("*.json")) == sorted(ids)
     assert len(fake.sent) == 2 * len(ids), "one refused reply and one accepted reply per packet"
+
+
+def _a_pair_inside_a_list(packet: dict) -> str:
+    """The reply gemini-2.5-flash gave a real Dev packet twice at temperature 0: a key-value pair inside a list."""
+    text = json.dumps(valid_answer(packet))
+    return text.replace('"per_output": [', '"per_output": ["the line": "why I got lost", ', 1)
+
+
+@pytest.mark.parametrize("family", ["openai", "google"])
+def test_a_retry_shows_the_judge_its_refused_reply_and_why(tmp_path, monkeypatch, credentials, family):
+    fixtures, run_dir = make_run(tmp_path)
+    fake = FakeModels(monkeypatch, judge_replies(
+        lambda packet, attempt: _a_pair_inside_a_list(packet) if attempt == 1 else json.dumps(valid_answer(packet))))
+    ids = [line["packet_id"] for line in manifest(run_dir) if line["family"] == family]
+
+    assert judge(fixtures, family) == 0
+    assert sorted(p.stem for p in (run_dir / "answers").glob("*.json")) == sorted(ids)
+    retries = [body for url, _, body in fake.sent if len(body.get("messages") or body.get("contents")) > 2]
+    assert len(retries) == len(ids), "every packet was asked again, once"
+    for body in retries:
+        if family == "openai":
+            mine, why = body["messages"][2], body["messages"][3]
+            assert mine["role"] == "assistant" and '"the line": "why I got lost"' in mine["content"]
+            assert why["role"] == "user" and "refused: the reply is not one JSON object (JSON error:" in why["content"]
+        else:
+            mine, why = body["contents"][1], body["contents"][2]
+            assert mine["role"] == "model" and '"the line": "why I got lost"' in mine["parts"][0]["text"]
+            assert why["role"] == "user" and "refused: the reply is not one JSON object (JSON error:" in why["parts"][0]["text"]
 
 
 def _missing_a_label(packet: dict) -> str:

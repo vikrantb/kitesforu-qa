@@ -162,12 +162,37 @@ def answer_refusal(answer: object, packet: dict) -> str | None:
     return None
 
 
-def _reply(family: str, model: str, pending: PendingPacket, credential: str) -> ModelReply:
+def refusal_correction(refusal: str, reply_text: str) -> str:
+    """What a retry tells the judge about its refused reply. At temperature 0 the same request returns the same
+    reply, so a retry that does not say what was wrong can never be accepted."""
+    detail = ""
+    try:
+        json.loads(reply_text.strip())
+    except json.JSONDecodeError as exc:
+        detail = f" (JSON error: {exc})"
+    return (f"Your reply above was refused: {refusal}{detail}. Reply again with exactly one valid JSON object in the "
+            "packet's answer_shape, and nothing else. Every list holds plain strings: quote a line and say why inside "
+            "one string.")
+
+
+def _reply(family: str, model: str, pending: PendingPacket, credential: str,
+           refused: tuple[str, str] | None = None) -> ModelReply:
+    """``refused`` is (the refused reply's text, why it was refused): a retry shows the judge its own reply and the
+    reason as the next turn, after the persona and the packet."""
+    correction = refusal_correction(refused[1], refused[0]) if refused else None
     if family == "openai":
-        return openai_chat_reply([{"role": "system", "content": pending.persona_text},
-                                  {"role": "user", "content": pending.packet_text}], model,
-                                 max_completion_tokens=MAX_ANSWER_TOKENS, json_reply=True, timeout=CALL_TIMEOUT_S,
-                                 api_key=credential)
+        messages = [{"role": "system", "content": pending.persona_text},
+                    {"role": "user", "content": pending.packet_text}]
+        if refused:
+            messages += [{"role": "assistant", "content": refused[0]}, {"role": "user", "content": correction}]
+        return openai_chat_reply(messages, model, max_completion_tokens=MAX_ANSWER_TOKENS, json_reply=True,
+                                 timeout=CALL_TIMEOUT_S, api_key=credential)
+    if refused:
+        return vertex_gemini_reply(correction, model, system=pending.persona_text,
+                                   max_output_tokens=MAX_ANSWER_TOKENS, json_reply=True, timeout=CALL_TIMEOUT_S,
+                                   token=credential,
+                                   earlier_turns=[{"role": "user", "parts": [{"text": pending.packet_text}]},
+                                                  {"role": "model", "parts": [{"text": refused[0]}]}])
     return vertex_gemini_reply(pending.packet_text, model, system=pending.persona_text,
                                max_output_tokens=MAX_ANSWER_TOKENS, json_reply=True, timeout=CALL_TIMEOUT_S,
                                token=credential)
@@ -184,10 +209,11 @@ def ask_judge(pending: PendingPacket, run_dir: Path, family: str, model: str, cr
     """Ask ``model`` for ``pending``'s answer, at most :data:`ATTEMPTS` times; write the first one unblind accepts."""
     calls = tokens_in = tokens_out = 0
     refusal: str | None = "never asked"
+    refused: tuple[str, str] | None = None
     for _ in range(ATTEMPTS):
         calls += 1
         try:
-            reply = _reply(family, model, pending, credential)
+            reply = _reply(family, model, pending, credential, refused)
         except ModelCallError as exc:
             refusal = f"call failed: {exc}"
             continue
@@ -195,6 +221,8 @@ def ask_judge(pending: PendingPacket, run_dir: Path, family: str, model: str, cr
         tokens_out += reply.tokens_out
         answer = parse_json_reply(reply.text)
         refusal = answer_refusal(answer, pending.packet)
+        if refusal is not None:
+            refused = (reply.text, refusal)
         if refusal is None:
             _write_answer(answer_path(run_dir, pending.packet_id), {**answer, "judged_by": {"family": family,
                                                                                            "model": model}})
