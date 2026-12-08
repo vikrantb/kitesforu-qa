@@ -15,6 +15,7 @@ from pathlib import Path
 from ..model_replies import ModelCallError
 from .copied_phrases import DEFAULT_PHRASES_FILE, PhraseError, load_phrases
 from .fixtures import DEFAULT_FIXTURES, FixtureError, arm_names, open_arm, require_private
+from .hand_labels import HAND_LABELS_DIR
 from .instrument_controls import render_controls, run_controls
 from .instruments import measure_outputs, render_details, render_measurements, render_table
 from .judge_prices import PriceError, judge_prices
@@ -29,7 +30,7 @@ from .judging import (
     render_plan,
     write_briefs,
 )
-from .packets import FAMILIES, ROLES, BlindingError, build_run, write_run
+from .packets import DEFAULT_ROLES, FAMILIES, ROLES, BlindingError, build_run, write_run
 from .rows import DEFAULT_ROWS_FILE, RowError, load_rows, select_rows
 from .unblind import AnswerError, build_report, read_answers, render_report
 
@@ -57,7 +58,9 @@ def parser() -> argparse.ArgumentParser:
     packets.add_argument("--family", action="append", choices=FAMILIES, default=[],
                          help="a judge model family (repeatable; default all three)")
     packets.add_argument("--role", action="append", choices=ROLES, default=[],
-                         help="verdict (typical users) or defects (experts) (repeatable; default both)")
+                         help="verdict (typical users), defects (experts) or restatement (a labeller of every "
+                              "output's turns, beside the two synthetic controls) (repeatable; default verdict and "
+                              "defects)")
     packets.add_argument("--seed", type=int, default=0, help="the shuffle seed")
 
     judge = sub.add_parser("judge", help="put a judging run's unanswered packets of one family before that "
@@ -137,8 +140,8 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "packets":
             run = build_run(select_rows(rows, args.row), _open_arms(fixtures, args),
                             families=tuple(_once_each(args.family)) or FAMILIES,
-                            roles=tuple(_once_each(args.role)) or ROLES,
-                            seed=args.seed)
+                            roles=tuple(_once_each(args.role)) or DEFAULT_ROLES,
+                            seed=args.seed, hand_labels_dir=fixtures / HAND_LABELS_DIR)
             run_dir = require_private(fixtures / "judging" / args.run, "judging run")
             write_run(run, run_dir)
             print(f"{len(run.packets)} packets in {run_dir / 'packets'}; key in {run_dir / 'key.json'}; "
