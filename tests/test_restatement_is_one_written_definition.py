@@ -86,8 +86,9 @@ def test_a_turn_is_a_line_a_paragraph_or_a_one_paragraph_texts_sentence():
     dialogue = Output("a", "r", "1", lines=(("Host1", "One. Two."), ("Host2", "Three.")))
     assert [(t.number, t.speaker, t.text) for t in numbered_turns(dialogue)] == [
         (1, "Host1", "One. Two."), (2, "Host2", "Three.")]
-    paragraphs = Output("a", "r", "1", text="First line\nwrapped here. Still one.\n\nSecond para.")
-    assert [t.text for t in numbered_turns(paragraphs)] == ["First line wrapped here. Still one.", "Second para."]
+    paragraphs = Output("a", "r", "1", text="First line\nwrapped here. Still one.\n \r\nSecond para.\n\nThird.")
+    assert [t.text for t in numbered_turns(paragraphs)] == ["First line wrapped here. Still one.", "Second para.",
+                                                             "Third."]
     transcript = Output("a", "r", "1", text="A coin sinks. Steel sinks too!\nWhy? Shape.")
     assert [t.text for t in numbered_turns(transcript)] == ["A coin sinks.", "Steel sinks too!", "Why?", "Shape."]
     assert [t.words for t in numbered_turns(transcript)] == [3, 3, 1, 1]

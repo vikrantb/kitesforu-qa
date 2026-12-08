@@ -112,8 +112,8 @@ def build_restatement_report(key: dict, labellings: list[Labelling]) -> dict:
 
     controls: dict[str, dict] = {}
     for name in labellers:
-        shares = {arm: by_output[f"{restatement_controls.ROW_ID}/{arm}/{restatement_controls.SAMPLE}"].get(name)
-                  for arm in restatement_controls.ARMS}
+        shares = {arm: by_output.get(f"{restatement_controls.ROW_ID}/{arm}/{restatement_controls.SAMPLE}", {})
+                  .get(name) for arm in restatement_controls.ARMS}
         if any(s is None for s in shares.values()):
             controls[name] = {"restated": None, "all_new": None, "separates": None}
             continue

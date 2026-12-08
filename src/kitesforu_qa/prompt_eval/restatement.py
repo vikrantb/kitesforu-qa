@@ -23,6 +23,7 @@ the HALF turns' words. CLOSE and ASK words are counted and reported apart, never
 """
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 
@@ -75,7 +76,7 @@ def numbered_turns(output: Output) -> list[Turn]:
     """``output``'s turns under the definition: dialogue lines; else paragraphs; else one paragraph's sentences."""
     if output.text is None:
         return [Turn(i, speaker, line) for i, (speaker, line) in enumerate(output.lines, start=1)]
-    paragraphs = [" ".join(p.split()) for p in output.text.split("\n\n") if p.strip()]
+    paragraphs = [" ".join(p.split()) for p in re.split(r"\n\s*\n", output.text) if p.strip()]
     units = paragraphs if len(paragraphs) > 1 else sentences(" ".join(output.text.split()))
     return [Turn(i, None, unit) for i, unit in enumerate(units, start=1)]
 

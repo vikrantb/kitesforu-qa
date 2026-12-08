@@ -2,6 +2,23 @@
 
 Per Tenet 7 (cost transparency): every change affecting per-unit cost is documented here.
 
+## 2026-12-08 — a restatement run sends each output, and the two synthetic controls, to one labeller per family (a ceiling of ~$0.073-0.075 a packet on gpt-5.4-mini, ~$0.041 on gemini-2.5-flash; $0 on every other path)
+
+**Files:** `src/kitesforu_qa/prompt_eval/restatement.py`, `restatement_controls.py`, `restatement_report.py`,
+`label_agreement.py`, `hand_labels.py` (new), `packets.py`, `judging.py`, `unblind.py`, `cli.py`, `fixtures.py`,
+`eval_set/README.md`, two test files, this entry.
+
+**What a run buys.** `packets --role restatement` adds one packet per output per family, plus the two controls'
+packets per family; `judge` prices and sends them as it does every packet (one call, a second only on a refused reply
+or a failed call). The packets built on 2026-12-08 for the witness's draft and shipped script, the reference and the
+two controls hold ~1,580-3,990 input tokens each (characters / 4), so at the workers' `origin/main` 0a373d0c2a53
+prices and the 16,000-token output cap a packet costs at most ~$0.073-0.075 on gpt-5.4-mini and ~$0.041 on
+gemini-2.5-flash: that run's 5 packets a family are at most ~$0.37 and ~$0.20, twice that if every first reply is
+refused. The default roles are unchanged (verdict and defects), so a run that does not ask for restatement sends
+nothing new.
+
+**Pricing-page implication:** none. No product's per-unit cost moves; this records what the eval's labellers buy.
+
 ## 2026-12-08 — the prompt eval's openai and google judges can be called: one call per unanswered packet (a ceiling of ~$0.074 a packet on gpt-5.4-mini, ~$0.041 on gemini-2.5-flash; $0 on every other path)
 
 **Files:** `src/kitesforu_qa/model_replies.py` (new), `src/kitesforu_qa/prompt_eval/judging.py` (new),
