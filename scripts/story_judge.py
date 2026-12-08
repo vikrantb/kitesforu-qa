@@ -64,13 +64,18 @@ from __future__ import annotations
 import argparse
 import json
 import re
-import subprocess
 import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from kitesforu_qa.model_replies import (  # noqa: E402
+    ModelCallError,
+    parse_json_reply,
+    vertex_gemini_reply,
+)
+
 PROJECT = "kitesforu-dev"
-LOCATION = "us-central1"
 #: Deliberately NOT a Claude model — see the module docstring.
 DEFAULT_JUDGE_MODEL = "gemini-2.5-flash"
 
@@ -433,46 +438,16 @@ Return STRICT JSON, no markdown fence, exactly this shape:
 
 
 def call_judge(prompt: str, model: str) -> Optional[Dict[str, Any]]:
-    import httpx
-
-    tok = subprocess.run(
-        ["gcloud", "auth", "print-access-token"], capture_output=True, text=True
-    ).stdout.strip()
-    url = (
-        f"https://{LOCATION}-aiplatform.googleapis.com/v1/projects/{PROJECT}"
-        f"/locations/{LOCATION}/publishers/google/models/{model}:generateContent"
-    )
-    body = {
-        "contents": [{"role": "user", "parts": [{"text": prompt}]}],
-        # temperature 0 — a critic that returns a different verdict each run is not a measurement.
-        "generationConfig": {"maxOutputTokens": 8000, "temperature": 0},
-    }
-    r = httpx.post(
-        url, headers={"Authorization": f"Bearer {tok}", "Content-Type": "application/json"},
-        json=body, timeout=240,
-    )
-    if r.status_code != 200:
-        print(f"  judge HTTP {r.status_code}: {r.text[:200]}", file=sys.stderr)
-        return None
+    """The judge's parsed JSON reply to ``prompt``, or None (with the reason on stderr)."""
     try:
-        txt = r.json()["candidates"][0]["content"]["parts"][0]["text"]
-    except (KeyError, IndexError, TypeError):
-        print(f"  judge returned no text: {str(r.json())[:200]}", file=sys.stderr)
+        reply = vertex_gemini_reply(prompt, model)
+    except ModelCallError as exc:
+        print(f"  judge {exc}", file=sys.stderr)
         return None
-    txt = txt.strip()
-    if txt.startswith("```"):
-        txt = re.sub(r"^```[a-z]*\n?|```$", "", txt, flags=re.M).strip()
-    try:
-        return json.loads(txt)
-    except json.JSONDecodeError:
-        m = re.search(r"\{.*\}", txt, re.S)
-        if m:
-            try:
-                return json.loads(m.group(0))
-            except json.JSONDecodeError:
-                pass
-        print(f"  judge returned non-JSON: {txt[:200]}", file=sys.stderr)
-        return None
+    parsed = parse_json_reply(reply.text)
+    if parsed is None:
+        print(f"  judge returned non-JSON: {reply.text.strip()[:200]}", file=sys.stderr)
+    return parsed
 
 
 def judge_job(db: Any, job_id: str, model: str,
