@@ -8,6 +8,8 @@ Layout (every path below is under the fixtures directory, default ``~/kfu-work/e
                                        the job had none)
     arms/<arm>/arm.json                optional: {"model": "<catalog id>", "prompt": "<what the arm's prompt is>"}
     arms/<arm>/<row_id>/<sample>.json  one output: {"dialogue": [{"speaker": ..., "text": ...}, ...]} or {"text": ...}
+    hand_labels/restatement/<arm>/<row_id>/<sample>.json
+                                       an output's hand label under the restatement definition (``hand_labels.py``)
     judging/<run>/                     packets/, manifest.json, key.json, answers/, report.json, report.txt
 
 An output file may carry any other metadata (``model``, token counts); none of it reaches a judge.

@@ -20,6 +20,8 @@ rows/<row_id>/brief.json           the confirmed brief: {"audience", "must_inclu
                                    when the job had none)
 arms/<arm>/arm.json                optional {"model": "<catalog id>", "prompt": "<what the prompt is>"}
 arms/<arm>/<row_id>/<sample>.json  one output: {"dialogue": [{"speaker": "Host1", "text": "..."}]} or {"text": "..."}
+hand_labels/restatement/<arm>/<row_id>/<sample>.json
+                                   an output's hand label: {"turns": [{"turn", "starts", "label", "earlier", "why"}]}
 judging/<run>/                     packets/, manifest.json, key.json, answers/, report.json, report.txt
 ```
 
@@ -93,6 +95,30 @@ prints, per row and arm, the mean rank (0 best, 1 worst, normalised per packet),
 one's n; per row, the noise band (the largest spread between two samples of one arm); and per arm, the score
 pooled over rows and split by judge family. A malformed answer is refused, not dropped; unanswered packets are
 counted. Two samples per row is small n, and every report says the n.
+
+## Restatement: two labellers and a hand label
+
+A turn restates when its main point was already made earlier in the piece; the full definition is the docstring of
+`src/kitesforu_qa/prompt_eval/restatement.py`, and every restatement packet carries it word for word.
+
+```
+python -m kitesforu_qa.prompt_eval packets --run 2026-12-08-restatement --role restatement \
+    --family openai --family google --rows-file ROWS --row ROW --arm ARM
+python -m kitesforu_qa.prompt_eval judge --run 2026-12-08-restatement --family openai --dry-run \
+    --workers-repo ~/gitprojects/kitesforu/kitesforu-workers
+python -m kitesforu_qa.prompt_eval unblind --run 2026-12-08-restatement
+```
+
+`--role restatement` gives every output its own packet per family: its turns numbered (a dialogue's lines; a text's
+paragraphs, or a one-paragraph transcript's sentences), and nothing about who made it. An arm needs an output on at
+least one of the rows, not on every row. Every such run also labels the two synthetic controls in
+`restatement_controls.py` (one restates its thesis in about 40% of its words, one never does). The labeller is
+given `restatement.LABELLER_ROLE`, not a persona file. The key holds each output's turn word counts and its hand
+label from `hand_labels/restatement/` when the fixtures hold one; a hand label whose turns no longer open the
+output's turns is refused. `unblind` prints each labeller's share of words in restating turns per row and arm (with
+half-new turns added, and the close and the asks apart); whether its restated control scored above its all-new
+control (its shares do not count otherwise); and, for every two labellers including `hand`, the per-turn agreement
+and Cohen's kappa with n, pooled over the real outputs and per output (the controls are left out of agreement).
 
 ## Instruments ($0, measurements, never gates)
 
