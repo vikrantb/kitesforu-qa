@@ -86,9 +86,9 @@ def main() -> int:
     # feedback_subjective_content_checks_are_false_positives.
     unreliable = {
         "explainer.lands_takeaway", "explainer.surfaces_misconception",
-        "explainer.has_example", "explainer.grounded_research_or_brief",
+        "explainer.grounded_research_or_brief",
         "explainer.opening_hooks_curiosity", "explainer.top_down_opening",
-        "explainer.defines_terms", "explainer.example_has_numbers",
+        "explainer.example_has_numbers", "explainer.terms_explained_before_use",
     }
     reliable = [(c, n) for c, n in defect_counts.most_common() if c not in unreliable]
     advisory = [(c, n) for c, n in defect_counts.most_common() if c in unreliable]
