@@ -20,11 +20,50 @@ from typing import Iterable
 
 from kitesforu_qa.number_spelling import normalised_words
 
+#: The producer's everyday words (``kitesforu-workers`` ``stages/audio/everyday_words.py``, copied as it is): a word in
+#: capitals that is one of these is stress, so the acronym pass leaves it whole. Its abbreviations people spell are not.
+_EVERYDAY_WORDS = """
+about above adds after again ago ahead air alive all alone along also and angle any apart are arms ask asks
+away back bad base based basic beam beat beats been begin being below bend bends best big bit black block
+blood blue board body both brain break build built busy but buy cable call calls calm came can car care carry
+case catch cause cell cells chain check chess city clean clear click climb clock close code cold color come
+comes core cost costs could count cross cup curve cut cycle daily dance dark data dates day days dead deck
+deep dense depth desk did do does doing done door doors down draft drift drop drops dry each early earn easy
+edge edges eight else empty end ends error even event ever every exact exist extra eye eyes face fact fail
+fall far fast fear feed feel feels fell felt few field fifty fight file final find fine fire first fit five
+fix fixed flat floor flow flows focus food foot for force form forty found four frame free fresh from front
+fuel full fully game gap gas gate gates gave get gets giant gills give gives glass goal goes going gold gone
+good got great green grow grows guess half hand hands hard has have head hear heart heat heavy help helps her
+here high him his hit hits hold holds hole holes home hot hour hours house how huge hum human idea image in
+input into iron is its job jump just keep keeps kept key kind know known knows lab label lamp land lands large
+last late later layer leads leaf learn least leave left lens less let lets level lies life lift lifts light
+like line lines list live lives load local lock logic long look looks loop lose loss lost lot loud low lower
+made magic main major make makes many mark mass match math may maybe mean means meant meet messy metal mid
+might miles mind miss mix model money month more most move moved moves much must name near neat need needs
+never new next night no noise non none not note now ocean off often old on once one ones only onto open opens
+order other our out over own page paper part parts pass past path paths pause pay pays peace per phone pick
+piece place plain plan plant play plus point post power price proof pull pulls pump pumps pure push put quick
+quiet quite race ran range rate rates raw reach read reads ready real red rest rich right ring rise rises risk
+road rock role room route rule rules run runs safe said sales same saw say says scale score sea see seems seen
+sees self send sends sense sent set sets setup seven shape share sharp she shift ship ships short shot show
+shows side sides sign since sit site sits six sixty size skin skip sky slow small solar solid solve some soon
+sort sound space spark speed spend spent split spot stack stage start state stay stays steel step steps still
+stone stop stops store storm story study stuff style such sugar sun sure table take takes talk tax teach team
+tell tells ten term test tests text than that the their them then there these they thick thin thing think
+third this those three tied time times tiny to today token told tons too took tool tools top total touch track
+trade train trap treat tree trick tried true truly trust truth try turn turns two type under until use used
+users uses vague value vast very video voice wait walk wall walls want wants war warm was waste watch water
+wave way ways weak week weeks weird well went were what when where which while white who whole why wide wild
+will wind wins with word words work works world worse worth would write wrong year years yes yet you your zero
+"""
+_ABBREVIATIONS_PEOPLE_SPELL = frozenset({"ACT", "ADD", "HAD", "MAP"})
+
 #: The all-caps tokens the producer's acronym pass leaves whole, so a voice says them as words: its
-#: ``DEFAULT_ACRONYMS_AS_WORDS`` and ``EMPHASIS_CAPS_WORDS`` (caps a writer used for stress), and the five it skips by
-#: name (AM, PM, OK, BC, AD). Every other all-caps token of two to five letters it spells letter by letter.
-SAID_AS_WORDS = frozenset({
+#: ``DEFAULT_ACRONYMS_AS_WORDS``, its ``EMPHASIS_CAPS_WORDS`` (the everyday words above), and the five it skips by name
+#: (AM, PM, OK, BC, AD). Every other all-caps token of two to five letters it spells letter by letter.
+SAID_AS_WORDS = (frozenset(_EVERYDAY_WORDS.upper().split()) - _ABBREVIATIONS_PEOPLE_SPELL) | frozenset({
     "NASA", "NATO", "AIDS", "SCUBA", "RADAR", "LASER", "OPEC", "UNICEF", "UNESCO", "PIN", "ZIP", "WIFI", "MODEM",
+    "STAR", "STEM", "RAM", "TIPS", "PET", "JET",
     "WHO", "WHAT", "WHEN", "WHERE", "WHY", "HOW", "WHICH",
     "ALL", "ANY", "BOTH", "EACH", "EVERY", "FEW", "LESS", "MANY", "MORE", "MOST", "MUCH", "NONE", "ONLY", "SOME",
     "VERY", "TOO", "HALF",

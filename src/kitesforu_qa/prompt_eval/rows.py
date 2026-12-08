@@ -27,7 +27,7 @@ DOOR_FIELDS: dict[str, frozenset[str]] = {
         "quality_tier", "source_writeup_id", "tier", "skip_clarifier", "topic_is_generated", "intro_enabled",
         "wants_visuals", "visuals_opt_out", "custom_instructions", "economy_mode", "full_control", "format",
         "speakers", "content_rating", "episode_type", "listener_context", "listener_intent", "content_type",
-        "audio_drama_config", "short_video",
+        "audio_drama_config", "short_video", "end_cta",
     }),
     "courses": frozenset({
         "title", "description", "total_episodes", "episode_duration_min", "style", "tone", "target_audience",
