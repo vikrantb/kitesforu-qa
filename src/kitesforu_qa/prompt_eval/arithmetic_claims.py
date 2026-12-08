@@ -104,7 +104,8 @@ def wrong_sums(text: str) -> list[WrongSum]:
     sents = _sentences(digits)
     for i, s in enumerate(sents):
         claim = _carried_sum(" ".join(sents[i:i + 3])) if _ADDING.search(s) else None
-        if claim and all(w.claim != claim.claim for w in found):
+        # One wrong sum read by two shapes ("30 years + 10 years = 50 years") is one claim, not two.
+        if claim and all(w.claim not in claim.claim and claim.claim not in w.claim for w in found):
             found.append(claim)
     return found
 

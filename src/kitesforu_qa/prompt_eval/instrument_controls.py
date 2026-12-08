@@ -30,9 +30,13 @@ CONTROLS: tuple[Control, ...] = (
     Control("terms", "unexplained acronyms flag NIST, CISA and FIPS 203",
             lambda: _flags("NIST and CISA both published guidance. FIPS 203 replaces the old exchange.")
             == ["NIST", "CISA", "FIPS 203"]),
-    Control("terms", "a meaning given first flags nothing",
-            lambda: _flags("A US government lab that sets technical standards, called NIST, published a new rule. "
-                           "Your phone and a website first agree on a shared secret. That's a key exchange.") == []),
+    Control("terms", "a meaning given with 'called' flags nothing",
+            lambda: _flags("A US government lab that sets technical standards, called NIST, published a new rule.")
+            == []),
+    Control("terms", "a description first and the name after ('That's ballast.') flags nothing",
+            lambda: _flags("The crew tips a sack of sand over the side to climb faster. That's ballast.") == []),
+    Control("terms", "a meaning in the very next sentence flags nothing",
+            lambda: _flags("Banks rely on RSA. That's the lock on your card.") == []),
     Control("terms", "named methods flag Mosca's inequality, Grover's algorithm and quadratic",
             lambda: _flags("Mosca's inequality sets the deadline. "
                            "Grover's algorithm buys only a quadratic speedup.")
@@ -67,6 +71,8 @@ CONTROLS: tuple[Control, ...] = (
             lambda: len(wrong_sums("So the public number is 2049 = 7 x 11.")) == 1),
     Control("arithmetic", "'30 + 10 years means start 20 years before' is flagged",
             lambda: len(wrong_sums("Secret for 30 + 10 years means you start 20 years before.")) == 1),
+    Control("arithmetic", "'30 years + 10 years = 50 years' is flagged",
+            lambda: len(wrong_sums("30 years + 10 years = 50 years.")) == 1),
     Control("arithmetic", "'17 x 23 = 391' passes",
             lambda: wrong_sums("Multiply them: 17 x 23 = 391.") == []),
     Control("arithmetic", "the right lead time in words passes",
