@@ -1,8 +1,8 @@
 # The prompt eval set
 
 26 fixed rows (`rows.yaml`) that every prompt or writer-model change is judged on, blind, before it rolls out
-(prompt-architecture plan, section 3). The harness is `src/kitesforu_qa/prompt_eval/`; it costs $0 and calls no
-model. Judging is done by agents you run; the harness builds what they read and scores what they answer.
+(prompt-architecture plan, section 3). The harness is `src/kitesforu_qa/prompt_eval/`. Only its `judge` command
+spends: one model call per unanswered openai or google packet. Everything else costs $0 and calls no model.
 
 **This repo is public. It holds the rows and the code only.** A row's frozen research, plan and every arm's
 outputs are real content: they live in a private fixtures directory, by default `~/kfu-work/evals/prompt-eval-set/`.
@@ -62,10 +62,28 @@ google) reads every row twice, the second time in the reverse order. A packet ho
 `who_it_is_for`, `ask`) and the outputs as `Script A`, `Script B`...; never an arm, model, prompt or sample name.
 `packets` refuses a run whose outputs name an arm's model.
 
-Spawn one judge per manifest line, from that family, given only its persona file
-(`hero_users/personas/*.yaml`, by `name:`) and its packet: never the key, never the arm list, never what you
-expect. Typical users (`role: verdict`) answer keep-listening, sounds-like-a-person, did-what-was-asked, defects
-and a ranking; experts (`role: defects`) list defects only. Save each answer as `judging/<run>/answers/<packet_id>.json`.
+One judge per manifest line, from that family, given only its persona file (`hero_users/personas/*.yaml`, by
+`name:`) and its packet: never the key, never the arm list, never what you expect. Typical users (`role: verdict`)
+answer keep-listening, sounds-like-a-person, did-what-was-asked, defects and a ranking; experts (`role: defects`)
+list defects only. Each answer is `judging/<run>/answers/<packet_id>.json`.
+
+```
+python -m kitesforu_qa.prompt_eval judge --run 2026-12-01-baseline --family openai --dry-run \
+    --workers-repo ~/gitprojects/kitesforu/kitesforu-workers
+python -m kitesforu_qa.prompt_eval judge --run 2026-12-01-baseline --family anthropic --emit-briefs DIR
+```
+
+For `openai` and `google`, `judge` sends each unanswered packet of that family to the model (`--model`, default
+`gpt-5.4-mini` and `gemini-2.5-flash`): the persona file as the system text, the packet file as the message,
+nothing else. A reply is written only when `unblind` would accept it; a refused reply or a failed call is asked once
+more, then the packet is counted unanswered. An answer already on disk is never asked again, so a run can be
+repeated. It prints the calls, the tokens and the $, priced from the workers checkout's `origin/main` (input from
+`config/model_catalog.csv`, output from `common/pricing.py`) or from `--price-in`/`--price-out`, and refuses a
+model neither prices. `--dry-run` prints the calls and a ceiling (input from characters / 4, every output at the
+16,000-token cap) and sends nothing: log that ceiling to the ledger before the real run. OpenAI needs
+`OPENAI_API_KEY`; Gemini goes through Vertex AI on your gcloud login. The `anthropic` family is not called here:
+`--emit-briefs DIR` writes one self-contained brief per unanswered packet for an in-session agent, which writes its
+answer to the path the brief names.
 
 ```
 python -m kitesforu_qa.prompt_eval unblind --run 2026-12-01-baseline

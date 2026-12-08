@@ -55,10 +55,10 @@ diarization = [
     "torch>=2.0.0",
 ]
 # scorecard.vlm (axis 3, --vlm on short_scorecard.py): provider-agnostic photo-vs-illustration VLM.
-# google-generativeai is already a hard dependency (LLMEvaluator); these two are the OpenAI/Anthropic
-# legs of the provider chain, imported lazily so a bare install without either stays $0/importable.
+# google-generativeai is already a hard dependency (LLMEvaluator); this is the Anthropic leg of the
+# provider chain, imported lazily so a bare install without it stays $0/importable. The OpenAI leg
+# goes through kitesforu_qa.model_replies on requests, a hard dependency.
 vlm = [
-    "openai>=1.0.0",
     "anthropic>=0.30.0",
 ]
 dev = [

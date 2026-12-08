@@ -2,6 +2,29 @@
 
 Per Tenet 7 (cost transparency): every change affecting per-unit cost is documented here.
 
+## 2026-12-08 — the prompt eval's openai and google judges can be called: one call per unanswered packet (a ceiling of ~$0.074 a packet on gpt-5.4-mini, ~$0.041 on gemini-2.5-flash; $0 on every other path)
+
+**Files:** `src/kitesforu_qa/model_replies.py` (new), `src/kitesforu_qa/prompt_eval/judging.py` (new),
+`src/kitesforu_qa/prompt_eval/judge_prices.py` (new), `src/kitesforu_qa/prompt_eval/cli.py`, `unblind.py`,
+`__init__.py`, `__main__.py`, `scripts/story_judge.py`, `src/kitesforu_qa/scorecard/vlm.py`, `pyproject.toml`,
+`eval_set/README.md`, `tests/test_each_judge_packet_is_answered_by_its_family.py`, this entry.
+
+**What a run buys.** `prompt_eval judge --family openai|google` sends each unanswered packet of that family to one
+model, and once more only when the reply is refused or the call fails. A packet's ceiling is its input (characters /
+4) at the input rate plus the 16,000-token output cap at the output rate. At the defaults and the workers'
+`origin/main` 0a373d0c2a53 prices (gpt-5.4-mini $0.75/$4.50, gemini-2.5-flash $0.30/$2.50 per 1M tokens; input from
+`config/model_catalog.csv`, output from `common/pricing.py`), the two judging runs built on 2026-12-08 (~2,350 and
+~3,950 input tokens a packet) cost at most ~$0.074-0.075 a packet on gpt-5.4-mini and ~$0.041 on gemini-2.5-flash,
+twice that if every first reply is refused. `--dry-run` prints that ceiling and sends nothing; the anthropic family
+writes briefs and calls nothing. A real run prints the provider-reported tokens and their $.
+
+**Moved, not added.** story_judge's Vertex call and vlm's OpenAI leg now go through `model_replies`: story_judge sends
+the same body. vlm's OpenAI leg sends `max_completion_tokens: 200` where it sent `max_tokens: 200` (the same cap) and
+no longer needs the openai SDK, so a `--vlm` run with `OPENAI_API_KEY` set and no SDK installed now calls gpt-4o-mini
+(~$0.001 a beat) where it skipped that leg.
+
+**Pricing-page implication:** none. No product's per-unit cost moves; this records what the eval's judges buy.
+
 ## 2026-11-22 — the acceptance gate holds a video to its ask and reads cut text, one-sided bands and faint end crops ($0)
 
 **Files:** `scripts/acceptance_gate.py`, `src/kitesforu_qa/edge_band.py`, `src/kitesforu_qa/faint_edge_cut.py`,
