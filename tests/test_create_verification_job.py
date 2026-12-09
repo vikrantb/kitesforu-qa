@@ -1627,3 +1627,35 @@ def test_help_documents_the_course_mode(harness):
     for needle in ("--course", "POST", "/v1/courses", "GET /v1/courses/<id>/status", "AND at medium", "the ACK",
                    "paid stills", "user_…"):
         assert needle in r.stdout, needle
+
+
+# ---------------------------------------------------------------------------------------------
+# --end-cta: the opt-in video ending, sent as body.end_cta (schemas 2.90.0, api #956)
+# ---------------------------------------------------------------------------------------------
+
+def test_the_ending_is_asked_for_by_its_parts_in_their_order(harness):
+    r = harness.run("--dry-run", "--end-cta", "share, LIKE", env={"KFU_WORKERS_REPO": "/nonexistent"})
+    assert r.returncode == 0, r.stderr
+    body = json.loads(r.stdout)
+    assert body["end_cta"] == ["like", "share"]
+    del body["end_cta"]
+    assert json.dumps(body) == EXPECTED_DEFAULT_BODY  # nothing else in the request moves
+    assert harness.calls() == []
+
+
+def test_all_asks_for_every_part_of_the_ending(harness):
+    r = harness.run("--dry-run", "--end-cta", "all", env={"KFU_WORKERS_REPO": "/nonexistent"})
+    assert r.returncode == 0, r.stderr
+    assert json.loads(r.stdout)["end_cta"] == ["like", "subscribe", "share", "comment"]
+
+
+def test_a_part_the_api_does_not_accept_is_refused_before_anything_is_sent(harness):
+    r = harness.run("--dry-run", "--end-cta", "like,follow", env={"KFU_WORKERS_REPO": "/nonexistent"})
+    assert r.returncode != 0
+    assert "not follow" in r.stderr, r.stderr
+    assert harness.calls() == []
+
+
+def test_a_course_does_not_take_the_ending(harness, workers_src):
+    r = harness.run("--course", "--dry-run", *OWNER, "--end-cta", "all", env={"WORKERS_SRC": workers_src})
+    assert r.returncode != 0 and "--end-cta" in r.stderr, (r.returncode, r.stderr)

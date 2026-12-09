@@ -16,6 +16,8 @@
 #   ./create_verification_job.sh ... --on-behalf-of user_…  # a Clerk USER ID owns the job (default:
 #                                                           # test_user_e2e, invisible to the founder)
 #   ./create_verification_job.sh ... --dry-run            # print the request and its estimate; no auth, no POST, $0
+#   ./create_verification_job.sh --short ... --end-cta all  # the opt-in ending (like, subscribe, share, comment, or
+#                                                          # a comma list of them), sent as body.end_cta
 #   ./create_verification_job.sh --course --on-behalf-of user_…  # the smallest COURSE the api accepts (POST
 #     /v1/courses): 2 episodes x --duration. It takes --topic --duration --tier --style --language, the owner
 #     flags and --dry-run, and refuses every other flag, --wait included (read GET /v1/courses/<id>/status).
@@ -170,6 +172,7 @@ ON_BEHALF_OF=""
 ON_BEHALF_OF_EMAIL=""   # --on-behalf-of-email: the ADDRESS (the api reads it from its own header)
 SHORT="false"       # born-short: short_video=true → 9:16, single-voice, intro/outro suppressed
 CONTENT_RATING=""   # optional maturity dial: g|pg|pg_13|r (exercises ENABLE_CONTENT_MATURITY end-to-end)
+END_CTA=""          # --end-cta like,subscribe,share,comment|all: the opt-in video ending, sent as body.end_cta
 MOTION_CLIPS="0"    # --motion-clips N (0-3): PURCHASED paid video clips, sent as visual_options.motion_clips.
                     # The ONLY way to exercise the purchased-motion arm (`paid_opt_in` in veo_hero), where
                     # the clip ranking, the figure rule and first_heroes all act. Before this flag no
@@ -238,6 +241,7 @@ while [[ $# -gt 0 ]]; do
                     # the blueprint simply did not exist at decision time.
                     # ⇒ pair it with --duration (>0.5 needs the FOUNDER_SPEND_ACK file).
     --content-rating) require_value "$@"; CONTENT_RATING="$2"; shift 2 ;;  # g|pg|pg_13|r — sets body.content_rating
+    --end-cta) require_value "$@"; END_CTA="$2"; shift 2 ;;  # like,subscribe,share,comment|all — sets body.end_cta
     --motion-clips) require_value "$@"; MOTION_CLIPS="$2"; shift 2 ;;  # 0-3 purchased Veo clips — T4, needs the ACK
     --paid-stills)  require_value "$@"; PAID_STILLS="$2"; PAID_STILLS_GIVEN="true"; shift 2 ;;  # on|off — requires --motion-clips 1-3
     --dry-run)  DRY_RUN="true"; shift ;;
@@ -286,6 +290,7 @@ if [[ "$MODE" == "course" ]]; then
   [[ "$SHORT" == "true" ]] && _podcast_only+=("--short")
   [[ -n "$FORMAT" ]] && _podcast_only+=("--format")
   [[ -n "$CONTENT_RATING" ]] && _podcast_only+=("--content-rating")
+  [[ -n "$END_CTA" ]] && _podcast_only+=("--end-cta")
   [[ -n "$SOURCE_WRITEUP" ]] && _podcast_only+=("--source-writeup")
   if (( ${#_podcast_only[@]} > 0 )); then
     echo "--course does not take ${_podcast_only[*]}: a course request carries only the topic, the episode duration," >&2
@@ -433,6 +438,7 @@ else
     "--topic=$TOPIC" "--duration=$DURATION" "--tier=$TIER" "--style=$STYLE" "--visuals=$VISUALS" \
     "--format=$FORMAT" "--content-rating=$CONTENT_RATING" "--source-writeup=$SOURCE_WRITEUP" \
     "--language=$LANGUAGE" "--motion-clips=$MOTION_CLIPS" "--paid-stills=$PAID_STILLS" "--short=$SHORT" \
+    "--end-cta=$END_CTA" \
     "--workers-src=$WORKERS_SRC_FOR_PLAN" "--catalog-label=$CATALOG_LABEL") \
     || { echo "Refusing: the request could not be built and priced (reason above). Nothing was sent." >&2; exit 1; }
 fi
