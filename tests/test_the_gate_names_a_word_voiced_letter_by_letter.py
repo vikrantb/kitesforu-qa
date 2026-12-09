@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 from producer_tree import workers_python
 
+from kitesforu_qa import spelled_words as mirror
 from kitesforu_qa.spelled_words import SAID_AS_WORDS, letter_readings, spelled_words
 
 _GATE = Path(__file__).resolve().parents[1] / "scripts" / "acceptance_gate.py"
@@ -174,12 +175,13 @@ def test_the_words_said_whole_are_the_producers(workers_src):
 import json, sys, warnings
 sys.path.insert(0, sys.argv[1])
 warnings.simplefilter("ignore")
-from workers.stages.audio import script_normalizer as n
+from workers.stages.audio import everyday_words as e, script_normalizer as n
 asked = json.loads(sys.stdin.read())
 ctx = n.NormalizationContext()
 spelled = {name: [t for t in asked["tokens"] if ".".join(t) + "." in n.transform_acronym_spell_out(form.format(t), ctx)[0]]
            for name, form in asked["contexts"].items()}
-print(json.dumps({"lists": sorted(set(n.DEFAULT_ACRONYMS_AS_WORDS) | set(n.EMPHASIS_CAPS_WORDS)), "spelled": spelled}))
+print(json.dumps({"lists": sorted(set(n.DEFAULT_ACRONYMS_AS_WORDS) | set(n.EMPHASIS_CAPS_WORDS)), "spelled": spelled,
+                  "determiners": sorted(e.DETERMINERS), "after_a_determiner": sorted(e.ABBREVIATIONS_AFTER_A_DETERMINER)}))
 '''
     tokens = sorted(SAID_AS_WORDS | {"BFS", "ZUL", "ACT", "ADD", "HAD", "MAP"})
     run = subprocess.run([py, "-I", "-c", probe, workers_src], input=json.dumps({"tokens": tokens, "contexts": CONTEXTS}),
@@ -187,6 +189,9 @@ print(json.dumps({"lists": sorted(set(n.DEFAULT_ACRONYMS_AS_WORDS) | set(n.EMPHA
     assert run.returncode == 0, run.stderr[-2000:]
     got = json.loads(run.stdout.strip().splitlines()[-1])
     assert set(got["lists"]) <= SAID_AS_WORDS
+    # The contexts exercise two determiners; the copied sets are compared whole, so a drifted copy fails here.
+    assert set(got["determiners"]) == mirror._DETERMINERS
+    assert set(got["after_a_determiner"]) == mirror._SPELLED_AFTER_A_DETERMINER
     assert {t for t in got["spelled"]["after-a-determiner"] if t in SAID_AS_WORDS}, \
         "no everyday word is spelled after a determiner: the matrix never reaches that rule, so it proves nothing there"
     mismatches = [(name, t) for name, form in CONTEXTS.items() for t in tokens
