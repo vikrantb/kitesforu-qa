@@ -104,6 +104,14 @@ def test_a_word_whose_reading_is_its_letters_is_known_from_how_the_script_writes
                                       "prax": "caps"}
 
 
+def test_an_everyday_word_after_a_determiner_with_a_word_after_it_reads_as_letters():
+    """The producer spells CAN, DID, DO, NO and RAN where they name a thing: a determiner before, a word after."""
+    assert letter_readings(["Check the CAN bus wiring today."]) == {"can": "caps"}
+    assert letter_readings(["Your NO levels rise.", "She is an MD or a DO here."]) == {"no": "caps", "md": "caps",
+                                                                                         "do": "caps"}
+    assert letter_readings(["We CAN fix it.", "You DO need it.", "It was the CAN.", "The CAN-do crew"]) == {}
+
+
 def _one_turn_doc(text: str, heard: str) -> dict:
     return {"stages": {"job-audio": {"qa": {"pronunciation": {"enabled": True, "skipped": False, "insertions": 2,
                                                                 "word_count_reference": 9, "transcript": heard}}}},
@@ -127,6 +135,15 @@ def test_an_all_caps_token_the_producer_spells_is_a_minor_not_a_major(gate):
     assert "'bfs' (B-F-S)" in issues[0]["msg"] and "'jk' (J-K)" in issues[0]["msg"]
 
 
+@pytest.mark.parametrize("text, heard, sev", [
+    ("Check the CAN bus wiring today.", "Check the C A N bus wiring today.", "MINOR"),
+    ("Your NO levels rise again.", "Your N O levels rise again.", "MINOR"),
+    ("We CAN fix it today.", "We C A N fix it today.", "MAJOR"),
+], ids=["the-can-bus", "your-no-levels", "we-can-fix-it"])
+def test_an_everyday_word_is_a_minor_only_where_the_producer_spells_it(gate, text, heard, sev):
+    assert [i["sev"] for i in gate._spelled_word_issues(_one_turn_doc(text, heard))] == [sev]
+
+
 def test_a_name_or_a_word_the_producer_says_whole_is_still_a_major_beside_an_initialism(gate):
     issues = gate._spelled_word_issues(_one_turn_doc("Mara read the BFS plan to NASA.",
                                                      "M-A-R-A read the B F S plan to N-A-S-A."))
@@ -135,9 +152,21 @@ def test_a_name_or_a_word_the_producer_says_whole_is_still_a_major_beside_an_ini
     assert "'mara' (M-A-R-A)" in major["msg"] and "'nasa' (N-A-S-A)" in major["msg"] and "bfs" not in major["msg"]
 
 
+#: The sentences each token is read in, by the producer and by the mirror: the word before and after decides some.
+CONTEXTS = {
+    "neutral": "we saw {} there",
+    "after-a-determiner": "check the {} today",
+    "after-a-possessive": "your {} levels rise",
+    "after-a-subject": "you {} need it",
+    "a-determiner-then-a-stop": "it was the {}.",
+}
+
+
 def test_the_words_said_whole_are_the_producers(workers_src):
     """``SAID_AS_WORDS`` mirrors the producer's acronym pass: its say-as-word and emphasis lists, plus the five tokens
-    it leaves alone. Its own ``transform_acronym_spell_out`` spells none of them and spells an unknown one."""
+    it leaves alone. In every context, the producer's own ``transform_acronym_spell_out`` spells a token exactly when
+    ``letter_readings`` reads it as caps: an unknown one everywhere, an everyday one it spells after a determiner
+    only there."""
     py = workers_python()
     if not py:
         pytest.skip("no kitesforu-workers venv (set KFU_WORKERS_PYTHON): SKIPPED, not passed")
@@ -146,16 +175,20 @@ import json, sys, warnings
 sys.path.insert(0, sys.argv[1])
 warnings.simplefilter("ignore")
 from workers.stages.audio import script_normalizer as n
-tokens = json.loads(sys.stdin.read())
+asked = json.loads(sys.stdin.read())
 ctx = n.NormalizationContext()
-said = {t: n.transform_acronym_spell_out(f"we saw {t} there", ctx)[0] for t in tokens}
-print(json.dumps({"lists": sorted(set(n.DEFAULT_ACRONYMS_AS_WORDS) | set(n.EMPHASIS_CAPS_WORDS)), "said": said}))
+spelled = {name: [t for t in asked["tokens"] if ".".join(t) + "." in n.transform_acronym_spell_out(form.format(t), ctx)[0]]
+           for name, form in asked["contexts"].items()}
+print(json.dumps({"lists": sorted(set(n.DEFAULT_ACRONYMS_AS_WORDS) | set(n.EMPHASIS_CAPS_WORDS)), "spelled": spelled}))
 '''
-    tokens = sorted(SAID_AS_WORDS | {"BFS", "ZUL"})
-    run = subprocess.run([py, "-I", "-c", probe, workers_src], input=json.dumps(tokens), capture_output=True, text=True,
-                         timeout=180)
+    tokens = sorted(SAID_AS_WORDS | {"BFS", "ZUL", "ACT", "ADD", "HAD", "MAP"})
+    run = subprocess.run([py, "-I", "-c", probe, workers_src], input=json.dumps({"tokens": tokens, "contexts": CONTEXTS}),
+                         capture_output=True, text=True, timeout=180)
     assert run.returncode == 0, run.stderr[-2000:]
     got = json.loads(run.stdout.strip().splitlines()[-1])
     assert set(got["lists"]) <= SAID_AS_WORDS
-    spelled = {t for t, out in got["said"].items() if ".".join(t) + "." in out}
-    assert spelled == {"BFS", "ZUL"}, sorted(spelled)
+    assert {t for t in got["spelled"]["after-a-determiner"] if t in SAID_AS_WORDS}, \
+        "no everyday word is spelled after a determiner: the matrix never reaches that rule, so it proves nothing there"
+    mismatches = [(name, t) for name, form in CONTEXTS.items() for t in tokens
+                  if (t in got["spelled"][name]) != (letter_readings([form.format(t)]).get(t.lower()) == "caps")]
+    assert mismatches == [], mismatches

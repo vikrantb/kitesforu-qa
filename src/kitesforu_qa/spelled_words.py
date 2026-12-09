@@ -10,7 +10,8 @@ letter that starts no such word is skipped. Tokens are normalised as ``number_sp
 Some words are meant to be heard as letters (``letter_readings``): one the script writes as letters ("A/B", "I/O",
 "U.S."), and an all-caps token of two to five letters, which the producer's acronym pass spells before any voice
 reads it ("BFS" to "B.F.S."; ``kitesforu-workers`` ``script_normalizer.transform_acronym_spell_out``, run by
-``tts_dispatcher`` on every line) unless it is one the pass leaves whole (``SAID_AS_WORDS``).
+``tts_dispatcher`` on every line) unless it is one the pass leaves whole (``SAID_AS_WORDS``), and one of those the
+pass still spells after a determiner when a word follows ("the CAN bus", "your NO levels").
 """
 from __future__ import annotations
 
@@ -74,6 +75,15 @@ SAID_AS_WORDS = (frozenset(_EVERYDAY_WORDS.upper().split()) - _ABBREVIATIONS_PEO
     "AM", "PM", "OK", "BC", "AD",
 })
 
+#: The everyday words the producer's acronym pass spells all the same when a determiner comes before them and a word
+#: after them, where they name a thing: "an MD or a DO here", "your NO levels", "the CAN bus" (``everyday_words``
+#: ``ABBREVIATIONS_AFTER_A_DETERMINER``, ``DETERMINERS``, ``is_after_a_determiner`` and ``is_before_a_word``, copied as
+#: they are). "we CAN fix it" and "it was the CAN." say the word.
+_SPELLED_AFTER_A_DETERMINER = frozenset({"CAN", "DID", "DO", "NO", "RAN"})
+_DETERMINERS = frozenset({"a", "an", "the", "your", "my", "his", "her", "its", "our", "their"})
+_WORD_BEFORE = re.compile(r"([A-Za-z]+)\s+$")
+_WORD_AFTER = re.compile(r"\s+[A-Za-z]")
+
 #: Single letters joined by "/" or ".": "A/B", "I/O", "U.S.", "J.R.R.".
 _WRITTEN_AS_LETTERS = re.compile(r"(?<![\w./])[A-Za-z](?:[./][A-Za-z])+\.?(?![\w/])")
 #: The producer's acronym pattern (``script_normalizer._ACRONYM_RE``).
@@ -101,12 +111,21 @@ def letter_readings(turns: Iterable[str]) -> dict[str, str]:
     letters joined by "/" or "." (A/B, U.S.), "caps" for an all-caps token the producer's acronym pass spells (BFS)."""
     readings: dict[str, str] = {}
     for text in turns:
-        for token in _ALL_CAPS.findall(text):
-            if token not in SAID_AS_WORDS:
+        for match in _ALL_CAPS.finditer(text):
+            token = match.group()
+            if token not in SAID_AS_WORDS or _is_spelled_after_a_determiner(text, match):
                 readings["".join(normalised_words(token))] = "caps"
         for token in _WRITTEN_AS_LETTERS.findall(text):
             readings["".join(normalised_words(token))] = "letters"
     return readings
+
+
+def _is_spelled_after_a_determiner(text: str, match: re.Match[str]) -> bool:
+    """Whether the producer spells this everyday all-caps word here: a determiner just before it, a word just after."""
+    if match.group() not in _SPELLED_AFTER_A_DETERMINER:
+        return False
+    before = _WORD_BEFORE.search(text[:match.start()])
+    return bool(before) and before.group(1).lower() in _DETERMINERS and bool(_WORD_AFTER.match(text, match.end()))
 
 
 def _words_spelled(run: list[str], words: list[str]) -> list[str]:
