@@ -22,7 +22,7 @@ from typing import Iterable
 from kitesforu_qa.number_spelling import normalised_words
 
 #: The producer's everyday words (``kitesforu-workers`` ``stages/audio/everyday_words.py``, copied as it is): a word in
-#: capitals that is one of these is stress, so the acronym pass leaves it whole. Its abbreviations people spell are not.
+#: capitals that is one of these is stress, so the acronym pass leaves it whole.
 _EVERYDAY_WORDS = """
 about above adds after again ago ahead air alive all alone along also and angle any apart are arms ask asks
 away back bad base based basic beam beat beats been begin being below bend bends best big bit black block
@@ -57,21 +57,14 @@ users uses vague value vast very video voice wait walk wall walls want wants war
 wave way ways weak week weeks weird well went were what when where which while white who whole why wide wild
 will wind wins with word words work works world worse worth would write wrong year years yes yet you your zero
 """
-_ABBREVIATIONS_PEOPLE_SPELL = frozenset({"ACT", "ADD", "HAD", "MAP"})
 
 #: The all-caps tokens the producer's acronym pass leaves whole, so a voice says them as words: its
 #: ``DEFAULT_ACRONYMS_AS_WORDS``, its ``EMPHASIS_CAPS_WORDS`` (the everyday words above), and the five it skips by name
-#: (AM, PM, OK, BC, AD). Every other all-caps token of two to five letters it spells letter by letter.
-SAID_AS_WORDS = (frozenset(_EVERYDAY_WORDS.upper().split()) - _ABBREVIATIONS_PEOPLE_SPELL) | frozenset({
+#: (AM, PM, OK, BC, AD). Every other all-caps token of two to five letters it spells letter by letter, and five of the
+#: everyday words too where a determiner makes them a thing (``_SPELLED_AFTER_A_DETERMINER``).
+SAID_AS_WORDS = frozenset(_EVERYDAY_WORDS.upper().split()) | frozenset({
     "NASA", "NATO", "AIDS", "SCUBA", "RADAR", "LASER", "OPEC", "UNICEF", "UNESCO", "PIN", "ZIP", "WIFI", "MODEM",
     "STAR", "STEM", "RAM", "TIPS", "PET", "JET",
-    "WHO", "WHAT", "WHEN", "WHERE", "WHY", "HOW", "WHICH",
-    "ALL", "ANY", "BOTH", "EACH", "EVERY", "FEW", "LESS", "MANY", "MORE", "MOST", "MUCH", "NONE", "ONLY", "SOME",
-    "VERY", "TOO", "HALF",
-    "NOT", "NEVER", "YES",
-    "NOW", "THEN", "SOON", "YET", "STILL", "FIRST", "LAST", "AGAIN",
-    "THIS", "THAT", "THESE", "THOSE", "HERE", "THERE",
-    "MUST", "WILL", "JUST", "EVEN", "SAME", "THAN", "REAL", "WHOLE",
     "AM", "PM", "OK", "BC", "AD",
 })
 
