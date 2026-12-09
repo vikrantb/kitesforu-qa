@@ -152,9 +152,27 @@ def paid_stills_count(tier: str, motion_clips: int, paid_stills: str) -> int:
     return _STILLS_AT_LOW if tier == "low" else _STILLS_ABOVE_LOW
 
 
+#: The parts of the opt-in video ending (kitesforu-schemas ``EndCtaPart``), in the order the ending shows them.
+END_CTA_PARTS = ("like", "subscribe", "share", "comment")
+
+
+def end_cta_parts(raw: str) -> List[str]:
+    """``--end-cta``'s value as the request's ``end_cta`` list: comma-separated parts, or ``all``, in
+    :data:`END_CTA_PARTS` order; ``[]`` for none. Raises ``argparse.ArgumentTypeError`` for a part the api does
+    not accept, so a typo is refused before anything is sent."""
+    asked = [p.strip().lower() for p in str(raw or "").split(",") if p.strip()]
+    if asked == ["all"]:
+        return list(END_CTA_PARTS)
+    unknown = sorted(set(asked) - set(END_CTA_PARTS))
+    if unknown:
+        raise argparse.ArgumentTypeError(
+            f"--end-cta takes {', '.join(END_CTA_PARTS)} or all, comma-separated; not {', '.join(unknown)}")
+    return [p for p in END_CTA_PARTS if p in asked]
+
+
 def build_body(*, topic: str, duration: str, tier: str, style: str, visuals: str, fmt: str,
                content_rating: str, source_writeup: str, language: str, motion_clips: int,
-               paid_stills: str) -> Dict[str, Any]:
+               paid_stills: str, end_cta: Sequence[str] = ()) -> Dict[str, Any]:
     """The POST /v1/podcasts body. Key ORDER is the order this script has always sent, so a default
     run serializes to the same bytes as before this module existed."""
     body: Dict[str, Any] = {
@@ -178,6 +196,10 @@ def build_body(*, topic: str, duration: str, tier: str, style: str, visuals: str
         body["format"] = fmt
     if content_rating:
         body["content_rating"] = content_rating
+    if end_cta:
+        # CreateJobRequest.end_cta (schemas 2.90.0, api #956), stored as preferences.end_cta, which the visuals
+        # worker reads to make and append the ending. Absent for no ending, so a default body is unchanged.
+        body["end_cta"] = list(end_cta)
     if motion_clips > 0:
         # Declared on the api's own CreateJobRequest (``visual_options: Optional[VisualOptions]``),
         # so the strict schemas model does not drop it.
@@ -944,7 +966,7 @@ def _plan(args: argparse.Namespace) -> Dict[str, Any]:
     body = build_body(topic=args.topic, duration=args.duration, tier=args.tier, style=args.style,
                       visuals=args.visuals, fmt=args.format, content_rating=args.content_rating,
                       source_writeup=args.source_writeup, language=args.language,
-                      motion_clips=args.motion_clips, paid_stills=args.paid_stills)
+                      motion_clips=args.motion_clips, paid_stills=args.paid_stills, end_cta=args.end_cta)
     payload = json.dumps(body)
     # FROM HERE ON, ONLY THE BYTES. The estimate and the ACK decision read the serialized payload,
     # never `body`, so neither can describe a request that differs from what curl sends.
@@ -1049,6 +1071,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     p.add_argument("--language", required=True)
     p.add_argument("--motion-clips", type=int, default=0, choices=(0, 1, 2, 3))
     p.add_argument("--paid-stills", default="on", choices=("on", "off"))
+    p.add_argument("--end-cta", default=[], type=end_cta_parts)
     p.add_argument("--short", default="false", choices=("true", "false"))
     p.add_argument("--workers-src", default="")
     p.add_argument("--catalog-label", default="")
