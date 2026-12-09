@@ -10,7 +10,8 @@ letter that starts no such word is skipped. Tokens are normalised as ``number_sp
 Some words are meant to be heard as letters (``letter_readings``): one the script writes as letters ("A/B", "I/O",
 "U.S."), and an all-caps token of two to five letters, which the producer's acronym pass spells before any voice
 reads it ("BFS" to "B.F.S."; ``kitesforu-workers`` ``script_normalizer.transform_acronym_spell_out``, run by
-``tts_dispatcher`` on every line) unless it is one the pass leaves whole (``SAID_AS_WORDS``).
+``tts_dispatcher`` on every line) unless it is one the pass leaves whole (``SAID_AS_WORDS``), and one of those the
+pass still spells after a determiner when a word follows ("the CAN bus", "your NO levels").
 """
 from __future__ import annotations
 
@@ -21,7 +22,7 @@ from typing import Iterable
 from kitesforu_qa.number_spelling import normalised_words
 
 #: The producer's everyday words (``kitesforu-workers`` ``stages/audio/everyday_words.py``, copied as it is): a word in
-#: capitals that is one of these is stress, so the acronym pass leaves it whole. Its abbreviations people spell are not.
+#: capitals that is one of these is stress, so the acronym pass leaves it whole.
 _EVERYDAY_WORDS = """
 about above adds after again ago ahead air alive all alone along also and angle any apart are arms ask asks
 away back bad base based basic beam beat beats been begin being below bend bends best big bit black block
@@ -56,23 +57,25 @@ users uses vague value vast very video voice wait walk wall walls want wants war
 wave way ways weak week weeks weird well went were what when where which while white who whole why wide wild
 will wind wins with word words work works world worse worth would write wrong year years yes yet you your zero
 """
-_ABBREVIATIONS_PEOPLE_SPELL = frozenset({"ACT", "ADD", "HAD", "MAP"})
 
 #: The all-caps tokens the producer's acronym pass leaves whole, so a voice says them as words: its
 #: ``DEFAULT_ACRONYMS_AS_WORDS``, its ``EMPHASIS_CAPS_WORDS`` (the everyday words above), and the five it skips by name
-#: (AM, PM, OK, BC, AD). Every other all-caps token of two to five letters it spells letter by letter.
-SAID_AS_WORDS = (frozenset(_EVERYDAY_WORDS.upper().split()) - _ABBREVIATIONS_PEOPLE_SPELL) | frozenset({
+#: (AM, PM, OK, BC, AD). Every other all-caps token of two to five letters it spells letter by letter, and five of the
+#: everyday words too where a determiner makes them a thing (``_SPELLED_AFTER_A_DETERMINER``).
+SAID_AS_WORDS = frozenset(_EVERYDAY_WORDS.upper().split()) | frozenset({
     "NASA", "NATO", "AIDS", "SCUBA", "RADAR", "LASER", "OPEC", "UNICEF", "UNESCO", "PIN", "ZIP", "WIFI", "MODEM",
     "STAR", "STEM", "RAM", "TIPS", "PET", "JET",
-    "WHO", "WHAT", "WHEN", "WHERE", "WHY", "HOW", "WHICH",
-    "ALL", "ANY", "BOTH", "EACH", "EVERY", "FEW", "LESS", "MANY", "MORE", "MOST", "MUCH", "NONE", "ONLY", "SOME",
-    "VERY", "TOO", "HALF",
-    "NOT", "NEVER", "YES",
-    "NOW", "THEN", "SOON", "YET", "STILL", "FIRST", "LAST", "AGAIN",
-    "THIS", "THAT", "THESE", "THOSE", "HERE", "THERE",
-    "MUST", "WILL", "JUST", "EVEN", "SAME", "THAN", "REAL", "WHOLE",
     "AM", "PM", "OK", "BC", "AD",
 })
+
+#: The everyday words the producer's acronym pass spells all the same when a determiner comes before them and a word
+#: after them, where they name a thing: "an MD or a DO here", "your NO levels", "the CAN bus" (``everyday_words``
+#: ``ABBREVIATIONS_AFTER_A_DETERMINER``, ``DETERMINERS``, ``is_after_a_determiner`` and ``is_before_a_word``, copied as
+#: they are). "we CAN fix it" and "it was the CAN." say the word.
+_SPELLED_AFTER_A_DETERMINER = frozenset({"CAN", "DID", "DO", "NO", "RAN"})
+_DETERMINERS = frozenset({"a", "an", "the", "your", "my", "his", "her", "its", "our", "their"})
+_WORD_BEFORE = re.compile(r"([A-Za-z]+)\s+$")
+_WORD_AFTER = re.compile(r"\s+[A-Za-z]")
 
 #: Single letters joined by "/" or ".": "A/B", "I/O", "U.S.", "J.R.R.".
 _WRITTEN_AS_LETTERS = re.compile(r"(?<![\w./])[A-Za-z](?:[./][A-Za-z])+\.?(?![\w/])")
@@ -101,12 +104,21 @@ def letter_readings(turns: Iterable[str]) -> dict[str, str]:
     letters joined by "/" or "." (A/B, U.S.), "caps" for an all-caps token the producer's acronym pass spells (BFS)."""
     readings: dict[str, str] = {}
     for text in turns:
-        for token in _ALL_CAPS.findall(text):
-            if token not in SAID_AS_WORDS:
+        for match in _ALL_CAPS.finditer(text):
+            token = match.group()
+            if token not in SAID_AS_WORDS or _is_spelled_after_a_determiner(text, match):
                 readings["".join(normalised_words(token))] = "caps"
         for token in _WRITTEN_AS_LETTERS.findall(text):
             readings["".join(normalised_words(token))] = "letters"
     return readings
+
+
+def _is_spelled_after_a_determiner(text: str, match: re.Match[str]) -> bool:
+    """Whether the producer spells this everyday all-caps word here: a determiner just before it, a word just after."""
+    if match.group() not in _SPELLED_AFTER_A_DETERMINER:
+        return False
+    before = _WORD_BEFORE.search(text[:match.start()])
+    return bool(before) and before.group(1).lower() in _DETERMINERS and bool(_WORD_AFTER.match(text, match.end()))
 
 
 def _words_spelled(run: list[str], words: list[str]) -> list[str]:
