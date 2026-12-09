@@ -677,7 +677,8 @@ def test_an_id_that_is_not_one_path_segment_is_refused(flow, target_id):
 #: guard, pinned above).
 VALUE_FLAGS = {
     "podcast": ((), ("--topic", "--duration", "--tier", "--style", "--language", "--format", "--content-rating",
-                     "--motion-clips", "--paid-stills", "--source-writeup", "--on-behalf-of", "--on-behalf-of-email")),
+                     "--end-cta", "--motion-clips", "--paid-stills", "--source-writeup", "--on-behalf-of",
+                     "--on-behalf-of-email")),
     "course": (("--course", *OWNER), ("--topic", "--duration", "--tier", "--style", "--language", "--on-behalf-of",
                                       "--on-behalf-of-email")),
     "class": (FLOWS["class"]["args"], ("--topic", "--duration", "--style", "--language", "--on-behalf-of",
