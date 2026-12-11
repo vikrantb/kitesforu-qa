@@ -42,6 +42,7 @@ print(json.dumps(out))
 '''
 
 _FLAGS_UNSET_ON_SERVING = ("ENABLE_SHORT_FORM_PACE_BOOST", "ENABLE_STREAMING_CONTEXT_BLEND")
+_UNASKED = "unasked-by-a-public-row-"
 
 
 @pytest.fixture(scope="module")
@@ -51,6 +52,10 @@ def workers_numbers(workers_src) -> dict:
         pytest.skip("no kitesforu-workers venv (set KFU_WORKERS_PYTHON): SKIPPED, not passed")
     audio_rows = [[r.id, r.length.minutes, r.is_short_video] for r in load_rows() if r.length.minutes is not None]
     assert len(audio_rows) >= 20, "positive control: the eval set's audio rows were read"
+    # Lengths only the private rows ask for are pinned too, as episodes, under an id no public row can carry.
+    asked = {round(minutes * 60.0) for _, minutes, _ in audio_rows}
+    audio_rows += [[f"{_UNASKED}{s}", s / 60.0, False]
+                   for s in sorted(set(length_budget.PLANNED_NON_SPEECH_S) - asked)]
     env = {k: v for k, v in os.environ.items() if k not in _FLAGS_UNSET_ON_SERVING}
     probe = subprocess.run([py, "-I", "-c", _WORKERS_BUDGET_PROBE, workers_src], input=json.dumps(audio_rows),
                            capture_output=True, text=True, timeout=180, env=env)
@@ -78,10 +83,17 @@ def test_every_rows_planned_non_speech_is_the_workers_own(workers_numbers):
         assert length_budget.PLANNED_NON_SPEECH_S[w["ask_s"]] == pytest.approx(w["non_speech_s"], abs=1e-9), row_id
 
 
+def test_a_length_only_private_rows_ask_for_is_pinned_too(workers_numbers):
+    unasked = [row_id for row_id in workers_numbers["rows"] if row_id.startswith(_UNASKED)]
+    assert f"{_UNASKED}1140" in unasked, "positive control: the private 19-minute length reached the probe"
+
+
 def test_every_rows_target_floor_and_ceiling_are_the_workers_own(workers_numbers):
     rows = {r.id: r for r in load_rows()}
     mismatched = {}
     for row_id, w in workers_numbers["rows"].items():
+        if row_id.startswith(_UNASKED):
+            continue
         b = length_budget.word_budget(rows[row_id])
         if [b.target, b.floor, b.ceiling] != w["budget"]:
             mismatched[row_id] = {"workers": w["budget"], "eval": [b.target, b.floor, b.ceiling]}

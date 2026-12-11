@@ -4,6 +4,8 @@ Layout (every path below is under the fixtures directory, default ``~/kfu-work/e
 
     rows/<row_id>/research.md          the frozen research snapshot (absent for a row with no research)
     rows/<row_id>/plan.md              the frozen plan snapshot (absent when the job had none)
+    rows/<row_id>/brief.json           the confirmed brief: {"audience", "must_include", "end_cta", ...} (absent when
+                                       the job had none)
     arms/<arm>/arm.json                optional: {"model": "<catalog id>", "prompt": "<what the arm's prompt is>"}
     arms/<arm>/<row_id>/<sample>.json  one output: {"dialogue": [{"speaker": ..., "text": ...}, ...]} or {"text": ...}
     judging/<run>/                     packets/, manifest.json, key.json, answers/, report.json, report.txt
@@ -145,6 +147,47 @@ def read_outputs(arm: Arm, row_id: str) -> list[Output]:
         return []
     return [parse_output(arm.name, row_id, path.stem, _read_json(path), path)
             for path in sorted(row_dir.glob("*.json"))]
+
+
+@dataclass(frozen=True)
+class Brief:
+    """The parts of a row's confirmed brief the instruments read: who it is for, what it must include, the ending."""
+
+    audience: str = ""
+    must_include: tuple[str, ...] = ()
+    end_cta: tuple[str, ...] = ()
+
+
+def read_brief(fixtures: Path, row: EvalRow) -> Brief | None:
+    """``rows/<row_id>/brief.json``, or None when the row has no confirmed brief."""
+    path = Path(fixtures) / "rows" / row.id / "brief.json"
+    if not path.is_file():
+        return None
+    doc = _read_json(path)
+    if not isinstance(doc, dict):
+        raise FixtureError(f"{path}: expected a JSON object")
+
+    def texts(key: str) -> tuple[str, ...]:
+        value = doc.get(key) or []
+        if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+            raise FixtureError(f"{path}: {key} must be a list of text")
+        return tuple(value)
+
+    audience = doc.get("audience") or ""
+    if not isinstance(audience, str):
+        raise FixtureError(f"{path}: audience must be text")
+    return Brief(audience=audience, must_include=texts("must_include"), end_cta=texts("end_cta"))
+
+
+def read_research(fixtures: Path, row: EvalRow) -> str | None:
+    """The frozen research snapshot's text, or None when the row has none."""
+    path = Path(fixtures) / "rows" / row.id / "research.md"
+    if not path.is_file():
+        return None
+    try:
+        return path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise FixtureError(f"{path}: not a readable text file ({exc})") from exc
 
 
 def read_material(fixtures: Path, row: EvalRow) -> tuple[str, list[str]]:

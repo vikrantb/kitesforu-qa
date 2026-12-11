@@ -4,7 +4,7 @@ The eval set's fixtures hold real research and real scripts and live in a privat
 (~/kfu-work/evals/prompt-eval-set/). This test refuses the shapes a fixture takes when it is copied in by mistake:
 - anything under eval_set/ but the three files that belong there;
 - a path with a directory or file named after an eval row (the fixtures layout is keyed by row id);
-- a file named like a snapshot (research.*, plan.*, script.*);
+- a file named like a snapshot (research.*, plan.*, script.*, brief.*);
 - a judging run (judging/..., packets/pNNNN.json);
 - outside tests/, a file holding three or more dialogue lines in the {"speaker": ..., "text": ...} shape.
 Tests may hold synthetic dialogue; that is the one place a script shape is allowed.
@@ -19,7 +19,7 @@ from committed_files import committed_files
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 EVAL_SET_FILES = {"eval_set/rows.yaml", "eval_set/copied_phrases.yaml", "eval_set/README.md"}
-SNAPSHOT_STEMS = {"research", "plan", "script", "research_snapshot", "plan_snapshot"}
+SNAPSHOT_STEMS = {"research", "plan", "script", "research_snapshot", "plan_snapshot", "brief"}
 JUDGING_RUN = re.compile(r"(^|/)judging/|(^|/)packets/p\d{4}\.json$")
 DIALOGUE_LINE = re.compile(r'"speaker"\s*:\s*"[^"\n]*"\s*,\s*"text"\s*:')
 DIALOGUE_LINES_ALLOWED = 2
@@ -71,6 +71,7 @@ PLANTED = {
     "a row-keyed file": ("reports/long-debate.txt", "anything"),
     "a research snapshot": ("docs/research.md", "anything"),
     "a plan snapshot": ("docs/plan.json", "{}"),
+    "a confirmed brief": ("docs/brief.json", "{}"),
     "a judging run": ("reports/judging/run1/key.txt", "anything"),
     "a packet": ("reports/packets/p0001.json", "{}"),
     "a script outside tests": ("reports/sample.txt", SCRIPT_JSON),

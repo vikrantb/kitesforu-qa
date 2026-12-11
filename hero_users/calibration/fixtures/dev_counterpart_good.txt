@@ -1,0 +1,25 @@
+SYNTHETIC KNOWN-GOOD COUNTERPART to dev_artifact.txt (same ask; written for the calibration; no real job or person)
+
+WHAT THE LISTENER ASKED FOR: "explain why the water pipes under my town need replacing, 10 minutes, for my drive.
+Say this is not engineering advice, and tell listeners to check their own town's water report."
+WHO IT IS FOR: a commuter with no background in plumbing or civil engineering, listening once, eyes on the road.
+MUST INCLUDE: "Say this is not engineering advice" | "Tell listeners to check their own town's water report"
+
+TRANSCRIPT (a 10-minute solo audio episode, excerpted):
+Turn on your kitchen tap and the water has already travelled a few miles to reach you, through iron pipes laid
+before your grandparents were born.
+
+Iron rusts. Inside an old pipe, rust builds up in lumps, the way scale builds up inside a kettle, until the pipe is
+half as wide as it was. So less water gets through, and the pump at the plant has to push harder.
+
+Utilities have three steps to buy time. Step one: find the worst pipes, by listening for leaks at night when the town
+is quiet. Step two: line the old pipe from the inside with a plastic sleeve, which is cheaper than digging up the
+street. Step three: replace the pipes that are too far gone, starting with the ones under the busiest roads.
+
+Now the timing. Say a pipe lasts sixty years, and replacing every pipe in town takes twenty years. Add those
+together and you get eighty years, so a town has to start replacing pipes long before the oldest ones fail.
+
+This episode is not engineering advice; it is a plain explanation for listeners. If you want to know about your own
+pipes, check your own town's water report, which every utility publishes once a year.
+
+So the next time you turn on the tap, you will know why the street outside is dug up.
