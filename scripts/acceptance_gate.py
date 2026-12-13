@@ -494,7 +494,7 @@ def _grade(job_id: str, d: dict[str, Any], frames_dir: str | None, persona: str 
         captioned = _grade_surface(job_id, CAPTIONED, captioned_url, captioned_source, clips, clip_aspects, fdir,
                                    asked_s)
     else:
-        captioned = _missing_captioned(vis)
+        captioned = _missing_captioned(vis, readiness, now_ms=int(time.time() * 1000))
     surfaces = {WATCH: watch, CAPTIONED: captioned}
     issues.extend(watch["issues"])
     issues.extend(captioned["issues"])
@@ -803,13 +803,27 @@ def _caption_burn_expected(vis: dict[str, Any]) -> str:
     return ""
 
 
-def _missing_captioned(vis: dict[str, Any]) -> dict[str, Any]:
+def _missing_captioned(vis: dict[str, Any], readiness: VisualReadiness, *, now_ms: int) -> dict[str, Any]:
     """The captioned surface of a job that carries no captioned MP4: a MAJOR when caption burning was on, else
-    ``ABSENT`` with nothing to grade."""
+    ``ABSENT`` with nothing to grade.
+
+    NOT YET is not MISSING. The producer writes ``ready`` with the clean master first and burns the captioned copy
+    after it, in the same request, under the assembly lease it still holds (workers ``captioned_copy``; the burn took
+    59-373 s when measured). So while a visuals lease is owned and unexpired, an absent copy is one still being
+    made: the finding says so and when the lease ends, and stays a MAJOR, because nothing has graded that file yet."""
     why = _caption_burn_expected(vis)
     if not why:
         return {"url": "", "source": "", "verdict": "ABSENT", "issues": [],
                 "why": "no captioned MP4, and nothing on the doc says a caption burn ran"}
+    if readiness.work_in_flight(now_ms):
+        until_ms = max(e for e in (readiness.stage_lease_expires_ms, readiness.assembly_lease_expires_ms)
+                       if e is not None and e > now_ms)
+        until = time.strftime("%H:%M:%SZ", time.gmtime(until_ms / 1000))
+        issues = [{"sev": "MAJOR", "surface": CAPTIONED, "msg": (
+            f"CAPTIONED VIDEO NOT YET: caption burning is on ({why}) and no captioned MP4 has landed, but this job's "
+            f"visuals pass still holds its lease (until {until}): the copy is made after the clean master goes ready. "
+            "Re-run the gate once the lease ends; a copy still absent then is missing")}]
+        return {"url": "", "source": "", "verdict": _verdict(issues), "issues": issues, "pending_until_ms": until_ms}
     issues = [{"sev": "MAJOR", "surface": CAPTIONED, "msg": (
         f"CAPTIONED VIDEO MISSING: caption burning is on ({why}) but the job carries no captioned MP4 "
         "(visual.video_burned_url is empty, and outputs.clips[0] is no promoted short clip apart from the uncaptioned "

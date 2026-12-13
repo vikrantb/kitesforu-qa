@@ -17,6 +17,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import uuid
 from pathlib import Path
 
@@ -190,6 +191,38 @@ def test_a_missing_captioned_video_is_major_when_the_caption_burn_was_on(gate, m
     issue = out["issues"][0]
     assert issue["surface"] == "captioned" and issue["msg"].startswith("CAPTIONED VIDEO MISSING"), issue
     assert out["verdict"] == "REVIEW" and out["surfaces"]["watch"]["verdict"] == "PASS_DETERMINISTIC"
+
+
+def _lease(expires_at_ms: int, owner: str = "synthetic-pass") -> dict:
+    return {"owner": owner, "expires_at_ms": expires_at_ms}
+
+
+def test_a_captioned_copy_still_being_burned_is_not_yet_not_missing(gate, monkeypatch, tmp_path, videos):
+    """The producer writes ``ready`` with the clean master first and burns the captioned copy after it, under the
+    assembly lease it still holds. A gate run in that window said CAPTIONED VIDEO MISSING about a copy that landed
+    minutes later. It now says NOT YET and until when, and stays a MAJOR: nothing has graded that file."""
+    until = int(time.time() * 1000) + 600_000
+    doc = _doc(video_url=_WATCH, captions_vtt=_VTT, video_assembly_lease=_lease(until))
+    out, fetched = _run(gate, monkeypatch, tmp_path, doc, {_WATCH: videos["clean"]})
+    assert fetched == [_WATCH], fetched
+    captioned = out["surfaces"]["captioned"]
+    assert captioned["verdict"] == "REVIEW" and captioned["pending_until_ms"] == until, captioned
+    assert [(i["sev"], i["surface"]) for i in out["issues"]] == [("MAJOR", "captioned")], out["issues"]
+    msg = out["issues"][0]["msg"]
+    assert msg.startswith("CAPTIONED VIDEO NOT YET") and time.strftime("%H:%M:%SZ", time.gmtime(until / 1000)) in msg
+    assert out["verdict"] == "REVIEW"
+
+
+@pytest.mark.parametrize("lease", [
+    _lease(1_000),  # expired long ago: the pass that held it is gone
+    {"expires_at_ms": 4_102_444_800_000},  # no owner: nobody holds it (the readiness rule)
+], ids=["expired", "unowned"])
+def test_a_lease_nobody_holds_live_leaves_the_copy_missing(gate, monkeypatch, tmp_path, videos, lease):
+    """CONTROL for NOT YET: a lease that is expired or owned by nobody is no burn in flight, so the copy is missing."""
+    doc = _doc(video_url=_WATCH, captions_vtt=_VTT, video_assembly_lease=lease)
+    out, _ = _run(gate, monkeypatch, tmp_path, doc, {_WATCH: videos["clean"]})
+    assert [i["msg"][:23] for i in out["issues"]] == ["CAPTIONED VIDEO MISSING"], out["issues"]
+    assert "pending_until_ms" not in out["surfaces"]["captioned"]
 
 
 def test_no_captioned_video_and_no_burn_is_absent_not_a_defect(gate, monkeypatch, tmp_path, videos):
