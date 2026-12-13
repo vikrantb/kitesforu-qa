@@ -964,26 +964,19 @@ def _transcript(art: Any) -> dict[str, Any]:
 
 
 #: The surface each persona was written for, read from its own YAML rather than re-listed here.
-#: `load_persona` renders 10 of the 17 declared fields and drops `surface`, so a persona could be
-#: pointed at an artifact it was never designed to judge with nothing to notice — an AUDIO-ONLY
-#: reviewer handed a directory of video frames, for one. The #172 design lens found it; the typo
-#: path raises loudly and this path was silent, which is the same defect one axis over. Rather
-#: than restrict the flag (a general `--persona` is genuinely useful for cross-checking), the
-#: brief now STATES the surface so the reviewer can flag the mismatch itself.
+#: `load_persona` does not render `surface`, so a persona could be pointed at an artifact it was
+#: never designed to judge with nothing to notice — an AUDIO-ONLY reviewer handed a directory of
+#: video frames, for one. Rather than restrict the flag (a general `--persona` is genuinely useful
+#: for cross-checking), the brief STATES the surface so the reviewer can flag the mismatch itself.
+#: Read through `story_judge._persona_spec`, the loader `load_persona` uses: one reader of the file.
 def _surface_note(persona: str | None, *, audio_only: bool = False) -> str:
     """One line naming the surface the persona was authored for, or "" when it declares none."""
     if not persona:
         return ""
-    import yaml
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from story_judge import _persona_spec
 
-    d = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                     "hero_users", "personas")
-    try:
-        with open(os.path.join(d, f"{persona}.yaml")) as fh:
-            raw = yaml.safe_load(fh.read()) or {}
-        surface = str(raw.get("surface") or "").strip() if isinstance(raw, dict) else ""
-    except Exception:  # noqa: BLE001 — a brief must never fail to render over a missing field
-        return ""
+    surface = str(_persona_spec(persona).get("surface") or "").strip()
     if not surface:
         return ""
     shown, judged_from = (("an audio master and its transcript; the job has no video by design", "the audio")
@@ -1008,14 +1001,10 @@ def _adversary_brief(persona: str | None, *, audio_only: bool = False) -> str:
     (its prompt says voice, music and visuals are graded elsewhere), and this gate has the frames
     but no persona. This is the one line that joins them.
 
-    WHY THIS COEXISTS WITH `.claude/workflows/hero-user-verification.js`, which already routes a
-    persona over this gate's frames (#172 design lens). That workflow delegates RENDERING to the
-    agent — it tells the agent to read the YAML itself, so its critic sees all 17 declared keys.
-    This function is the first actual RENDERER, and it exists because `story_judge --persona` needs
-    one and an agent prompt cannot be reused from Python. They are two readers of one config with
-    different field coverage (17 keys vs the 10 `load_persona` renders), which is a split brain and
-    WILL drift. It is written down rather than fixed here because collapsing them means deciding
-    whether the workflow should shell out to this gate — a bigger call than this PR. Filed.
+    `.claude/workflows/hero-user-verification.js` also routes a persona over this gate's frames,
+    and tells its agent to read the YAML itself. Every key a persona may declare is rendered by
+    `load_persona` or read by named code (`story_judge._RENDERED_KEYS`, `_READ_BY`): `surface`
+    reaches this brief through `_surface_note`, and `harshness` decides which brief it is.
 
     Reuses `story_judge.load_persona` rather than re-rendering the YAML — one owner for what a
     persona brief looks like. A typo RAISES there with the valid names, deliberately: a silent

@@ -46,17 +46,10 @@ class TestTheStoryPersonaExists:
             "no persona covers fiction/drama — the content class the founder complained about"
         )
 
-    def test_it_carries_the_calibration_fixture_that_proves_it_is_not_a_rubber_stamp(self):
-        import yaml
-
-        p = yaml.safe_load((_PERSONA_DIR / "nadia-story-listener.yaml").read_text())
-        # Every persona in this directory carries a known_bad_fixture for the same reason: a critic
-        # that passes it is broken, and a critic nobody has calibrated is decoration.
-        assert "to put a concrete number on it" in str(p.get("known_bad_fixture", "")).lower(), (
-            "the calibration fixture must be the founder's actual witness line"
-        )
-        assert p.get("model_family_must_differ_from_generator") is True
-        assert p.get("cold") is True, "a critic that sees the 'it works' claim is not independent"
+    def test_her_brief_rejects_an_explainer_line_spoken_inside_a_story(self):
+        """Her calibration case (hero_users/calibration/README.md) is writing advice phrased as a statistic, spoken
+        as a story's last line: the rendered brief must carry the trigger that rejects it."""
+        assert "to put a concrete number on it" in story_judge.load_persona("nadia-story-listener").lower()
 
 
 class TestThePersonaIsLIVE:
@@ -156,14 +149,18 @@ class TestTheGateCanRunAPersonaOnTheDELIVEREDVIDEO:
 # the day they land.
 # ══════════════════════════════════════════════════════════════════════════════════════════════
 
-#: Every field `story_judge.load_persona` interpolates. Each must reach the rendered brief, or that
-#: section of the critic's character is silently blank.
-_RENDERED_KEYS = (
-    "name", "archetype", "background", "goal", "home_domain",
-    "quality_bar", "error_class", "verdict_question", "register",
-)
+#: Every scalar field `story_judge.load_persona` interpolates, as the renderer declares them. Each must reach the
+#: rendered brief, or that section of the critic's character is silently blank. `rejection_triggers`, a list, has
+#: its own test below.
+_RENDERED_KEYS = tuple(k for k in story_judge._RENDERED_KEYS if k != "rejection_triggers")
 
 _ALL_PERSONAS = sorted(p.stem for p in _PERSONA_DIR.glob("*.yaml"))
+
+
+def test_the_renderer_declares_the_list_field_it_renders() -> None:
+    """The scalar test below drops `rejection_triggers` by name: a rename on either side must not drop it silently."""
+    assert "rejection_triggers" in story_judge._RENDERED_KEYS
+    assert set(_RENDERED_KEYS) | {"rejection_triggers"} == set(story_judge._RENDERED_KEYS)
 
 
 def test_the_persona_directory_is_not_empty() -> None:
@@ -207,6 +204,110 @@ def test_every_persona_renders_its_rejection_triggers(name: str) -> None:
     absent = [t for t in triggers if t.splitlines()[0].strip() not in out]
     assert not absent, f"{name}: rejection triggers missing from the rendered brief: {absent}"
 
+
+
+# ══════════════════════════════════════════════════════════════════════════════════════════════
+# THE OTHER DIRECTION: a key ADDED to a persona file is visible.
+#
+# The tests above prove every key the renderer reads reaches the brief. A key it does NOT read was
+# invisible: `person`, `cold`, `pushback_resistance`, `model_family_must_differ_from_generator` and
+# `known_bad_fixture` sat in every persona file and no code read them. The brief's closing lines
+# hold the cold and pushback behaviour for every persona, story_judge enforces the family rule for
+# every reviewer, and the known-bad cases live in hero_users/calibration/README.md. So every key is
+# now rendered, read by named code, or kept on purpose with its reason, as story_judge declares.
+# ══════════════════════════════════════════════════════════════════════════════════════════════
+
+
+def _undeclared_keys(spec: dict) -> list:
+    declared = (set(story_judge._RENDERED_KEYS) | set(story_judge._READ_BY)
+                | set(story_judge._DELIBERATELY_UNRENDERED))
+    return sorted(set(spec) - declared)
+
+
+@pytest.mark.parametrize("name", _ALL_PERSONAS)
+def test_every_persona_key_is_rendered_read_or_deliberately_unrendered(name: str) -> None:
+    import yaml
+
+    stray = _undeclared_keys(yaml.safe_load((_PERSONA_DIR / f"{name}.yaml").read_text()) or {})
+    assert not stray, (
+        f"{name}.yaml declares {stray}, which nothing renders or reads: render it in load_persona, read it in "
+        f"named code (story_judge._READ_BY, with a pin below), or list it in story_judge._DELIBERATELY_UNRENDERED "
+        f"with why"
+    )
+
+
+def test_a_key_added_to_a_persona_reds_the_check() -> None:
+    """POSITIVE CONTROL for the test above: it must see a key no code reads, the drift it exists for."""
+    import yaml
+
+    raw = yaml.safe_load((_PERSONA_DIR / "nadia-story-listener.yaml").read_text())
+    assert _undeclared_keys(raw) == []
+    assert _undeclared_keys({**raw, "cold": True}) == ["cold"]
+
+
+def test_the_three_kinds_of_key_are_disjoint_and_each_names_its_reader_or_reason() -> None:
+    rendered, read = set(story_judge._RENDERED_KEYS), set(story_judge._READ_BY)
+    kept = story_judge._DELIBERATELY_UNRENDERED
+    assert not (rendered & read) and not (rendered & set(kept)) and not (read & set(kept))
+    assert all(str(reader).strip() for reader in story_judge._READ_BY.values())
+    assert all(str(why).strip() for why in kept.values())
+
+
+@pytest.mark.parametrize("name", _ALL_PERSONAS)
+def test_every_brief_holds_the_cold_and_pushback_behaviour_in_the_second_person(name: str) -> None:
+    """What `cold`, `pushback_resistance` and `person` declared and nothing read, pinned where it lives: the brief."""
+    import yaml
+
+    raw = yaml.safe_load((_PERSONA_DIR / f"{name}.yaml").read_text())
+    out = story_judge.load_persona(name)
+    assert out.startswith(f"You are {raw['name']}, a real person"), "the brief no longer addresses the reviewer"
+    assert "You see ONLY the artifact and the brief. You are never told that it works" in out, "the cold line is gone"
+    assert "Hold your verdict under pushback unless you are shown NEW evidence." in out, "the pushback line is gone"
+
+
+_SYNTHETIC_PERSONA = {
+    "name": "Zed", "archetype": "a synthetic probe reviewer", "surface": "probe-surface-a", "harshness": "high",
+    "background": "A synthetic background.", "goal": "A synthetic goal.", "home_domain": "A synthetic domain.",
+    "error_class": "A synthetic error class.", "quality_bar": "A synthetic bar.",
+    "rejection_triggers": ["A synthetic trigger."], "verdict_question": "A synthetic question?",
+    "register": "A synthetic register.",
+}
+
+
+def _probe_persona(tmp_path, monkeypatch, **changes) -> str:
+    """A synthetic persona in its own directory, loaded through the one loader every reader here uses."""
+    import yaml
+
+    (tmp_path / "zz-probe.yaml").write_text(yaml.safe_dump({**_SYNTHETIC_PERSONA, **changes}))
+    monkeypatch.setattr(story_judge, "PERSONA_DIR", tmp_path)
+    return "zz-probe"
+
+
+def _harshness_decides_the_kind(tmp_path, monkeypatch) -> None:
+    assert story_judge.is_typical_persona(_probe_persona(tmp_path, monkeypatch, harshness="typical")) is True
+    assert story_judge.is_typical_persona(_probe_persona(tmp_path, monkeypatch, harshness="high")) is False
+
+
+def _surface_reaches_the_gates_brief(tmp_path, monkeypatch) -> None:
+    import acceptance_gate
+
+    first = acceptance_gate._adversary_brief(_probe_persona(tmp_path, monkeypatch, surface="probe-surface-a"))
+    assert "THE SURFACE YOU WERE WRITTEN FOR: probe-surface-a." in first
+    second = acceptance_gate._adversary_brief(_probe_persona(tmp_path, monkeypatch, surface="probe-surface-b"))
+    assert "probe-surface-b" in second and "probe-surface-a" not in second
+
+
+#: One behaviour pin per key `story_judge._READ_BY` declares read: the declaration cannot outlive its reader.
+_READ_PINS = {"harshness": _harshness_decides_the_kind, "surface": _surface_reaches_the_gates_brief}
+
+
+def test_every_key_declared_read_has_a_pin() -> None:
+    assert set(_READ_PINS) == set(story_judge._READ_BY)
+
+
+@pytest.mark.parametrize("key", sorted(_READ_PINS))
+def test_a_key_declared_read_is_read_by_its_named_code(key: str, tmp_path, monkeypatch) -> None:
+    _READ_PINS[key](tmp_path, monkeypatch)
 
 
 def test_a_malformed_persona_file_fails_by_naming_itself(tmp_path, monkeypatch) -> None:

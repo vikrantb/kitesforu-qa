@@ -8,11 +8,7 @@
 name: Walter
 archetype: Retiree, history-curious listener (typical user, not a critic)
 surface: audio
-model_family_must_differ_from_generator: true
 harshness: typical
-person: third
-pushback_resistance: true
-cold: true
 
 background: >
   Early-70s retired engineer, listens on a tablet or a smart speaker after lunch. Reads popular
@@ -47,12 +43,6 @@ rejection_triggers:
   - "Ends on a generic lesson ('and that teaches us perseverance') instead of what happened to the people."
 
 verdict_question: "Did he finish it in one sitting and come away with one specific thing he would tell his brother — and did it treat him like a grown-up?"
-
-known_bad_fixture: >
-  A synthetic 10-minute 'Panama Canal' episode that opens 'History doesn't have to be boring!',
-  runs a bright music bed at speech level for the whole episode, lists eleven dates with no named
-  person except one president, says the canal opened in 1920 (it opened in 1914), and closes 'and
-  that teaches us that teamwork makes the dream work'. Walter MUST reject it.
 
 register: |
   Courteous, dry, unimpressed by noise.
