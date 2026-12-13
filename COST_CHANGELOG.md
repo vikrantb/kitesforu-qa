@@ -2,6 +2,14 @@
 
 Per Tenet 7 (cost transparency): every change affecting per-unit cost is documented here.
 
+## 2026-12-13 — story_judge refuses a judge of the writer's own family, and gains --dry-run ($0 or less)
+
+**Files:** `scripts/story_judge.py`, `src/kitesforu_qa/script_writer.py` (new), `scripts/acceptance_gate.py`,
+`scripts/full_artifact_checker.sh`, the persona YAMLs, four test files, this entry.
+COST-NEUTRAL OR LOWER because nothing adds a call: a judged job still makes story_judge's two Gemini Flash calls, a job
+the model-family rule refuses and every `--dry-run` stop before the first (Firestore reads only), and the checker's edge
+arm runs the gate's local numpy probe on one more local ffmpeg extraction. Pricing-page implication: none.
+
 ## 2026-11-22 — the acceptance gate holds a video to its ask and reads cut text, one-sided bands and faint end crops ($0)
 
 **Files:** `scripts/acceptance_gate.py`, `src/kitesforu_qa/edge_band.py`, `src/kitesforu_qa/faint_edge_cut.py`,
