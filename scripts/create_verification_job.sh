@@ -356,6 +356,15 @@ if [[ "$MOTION_CLIPS" != "0" && "$VISUALS" == "false" ]]; then
   echo "  note: --motion-clips implies --visuals-auto (the default would opt the job out of visuals)" >&2
 fi
 
+# ---- The ending: only a run that makes a video can close on one --------------------------
+# Without --short, --visuals, --visuals-auto or --motion-clips the request opts out of visuals, and the visuals worker
+# returns before it closes any video on the ending: a paid run that cannot show what it asked for.
+if [[ -n "$END_CTA" && "$VISUALS" == "false" && "$SHORT" == "false" ]]; then
+  echo "--end-cta needs a run that makes a video (--short, --visuals, --visuals-auto or --motion-clips): this one opts" >&2
+  echo "out of visuals, so no video would close on the ending. Nothing was sent." >&2
+  exit 1
+fi
+
 # ---- Paid stills: validate, and never let a typo fail toward SPEND -------------------------
 # This used to test `paid_stills.lower() != "off"`, so every value that was not literally off —
 # `false`, `0`, `no`, `none`, `of`, and the EMPTY string — sent real_images:true and bought stills

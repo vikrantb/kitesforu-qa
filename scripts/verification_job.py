@@ -161,8 +161,10 @@ def end_cta_parts(raw: str) -> List[str]:
     :data:`END_CTA_PARTS` order; ``[]`` for none. Raises ``argparse.ArgumentTypeError`` for a part the api does
     not accept, so a typo is refused before anything is sent."""
     asked = [p.strip().lower() for p in str(raw or "").split(",") if p.strip()]
-    if asked == ["all"]:
-        return list(END_CTA_PARTS)
+    if "all" in asked:
+        if asked == ["all"]:
+            return list(END_CTA_PARTS)
+        raise argparse.ArgumentTypeError("--end-cta all stands alone: it already asks for every part")
     unknown = sorted(set(asked) - set(END_CTA_PARTS))
     if unknown:
         raise argparse.ArgumentTypeError(

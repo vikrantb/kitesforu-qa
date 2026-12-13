@@ -1634,26 +1634,45 @@ def test_help_documents_the_course_mode(harness):
 # ---------------------------------------------------------------------------------------------
 
 def test_the_ending_is_asked_for_by_its_parts_in_their_order(harness):
-    r = harness.run("--dry-run", "--end-cta", "share, LIKE", env={"KFU_WORKERS_REPO": "/nonexistent"})
+    env = {"KFU_WORKERS_REPO": "/nonexistent"}
+    r = harness.run("--dry-run", "--visuals", "--end-cta", "share, LIKE", env=env)
     assert r.returncode == 0, r.stderr
     body = json.loads(r.stdout)
     assert body["end_cta"] == ["like", "share"]
     del body["end_cta"]
-    assert json.dumps(body) == EXPECTED_DEFAULT_BODY  # nothing else in the request moves
+    plain = harness.run("--dry-run", "--visuals", env=env)
+    assert plain.returncode == 0, plain.stderr
+    assert body == json.loads(plain.stdout)  # nothing else in the request moves
     assert harness.calls() == []
 
 
 def test_all_asks_for_every_part_of_the_ending(harness):
-    r = harness.run("--dry-run", "--end-cta", "all", env={"KFU_WORKERS_REPO": "/nonexistent"})
+    r = harness.run("--dry-run", "--short", "--end-cta", "all", env={"KFU_WORKERS_REPO": "/nonexistent"})
     assert r.returncode == 0, r.stderr
     assert json.loads(r.stdout)["end_cta"] == ["like", "subscribe", "share", "comment"]
 
 
 def test_a_part_the_api_does_not_accept_is_refused_before_anything_is_sent(harness):
-    r = harness.run("--dry-run", "--end-cta", "like,follow", env={"KFU_WORKERS_REPO": "/nonexistent"})
+    r = harness.run("--dry-run", "--visuals", "--end-cta", "like,follow", env={"KFU_WORKERS_REPO": "/nonexistent"})
     assert r.returncode != 0
     assert "not follow" in r.stderr, r.stderr
     assert harness.calls() == []
+
+
+def test_a_run_that_makes_no_video_does_not_take_the_ending(harness):
+    """The default opts out of visuals, so the visuals worker never closes a video on the ending: refused, not paid."""
+    r = harness.run("--dry-run", "--end-cta", "all", env={"KFU_WORKERS_REPO": "/nonexistent"})
+    assert r.returncode == 1, (r.returncode, r.stderr)
+    assert "--end-cta needs a run that makes a video" in r.stderr, r.stderr
+    assert harness.calls() == []
+
+
+@pytest.mark.parametrize("mixed", ["all,comment", "all,all"])
+def test_all_stands_alone(harness, mixed):
+    r = harness.run("--dry-run", "--visuals", "--end-cta", mixed, env={"KFU_WORKERS_REPO": "/nonexistent"})
+    assert r.returncode != 0
+    assert "all stands alone" in r.stderr, r.stderr
+    assert "not all" not in r.stderr, r.stderr
 
 
 def test_a_course_does_not_take_the_ending(harness, workers_src):
