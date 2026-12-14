@@ -2,6 +2,16 @@
 
 Per Tenet 7 (cost transparency): every change affecting per-unit cost is documented here.
 
+## 2026-12-13 — the verification estimate prices what the producer grants for a purchase, not only what it orders ($0)
+
+**Files:** `scripts/verification_job.py`, `tests/test_create_verification_job.py`, this entry.
+COST-NEUTRAL because only the printed estimate changes: no provider call, no job, and the body sent is byte-identical.
+Its high end now prices the producer's own grant (`policy_for_job` + `scene_budget_for`, the largest over every owner),
+which from kitesforu-workers #3731 can exceed the order. At 1 min, `--tier medium --motion-clips 1` goes from ~$3.06 to
+~$5.21 with stills and from ~$1.02 to ~$5.21 without. On workers origin/main (before #3731) the estimate line is
+byte-identical in the 12 bodies measured (medium/high/ultra x 1-2 clips x stills on/off, 1 min).
+Pricing-page implication: none.
+
 ## 2026-11-22 — the acceptance gate holds a video to its ask and reads cut text, one-sided bands and faint end crops ($0)
 
 **Files:** `scripts/acceptance_gate.py`, `src/kitesforu_qa/edge_band.py`, `src/kitesforu_qa/faint_edge_cut.py`,

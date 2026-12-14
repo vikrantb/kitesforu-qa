@@ -233,33 +233,109 @@ def _est(stderr: str) -> str:
     return m.group(1)
 
 
-@pytest.mark.parametrize("tier", ["low", "medium", "high"])
-def test_the_estimate_counts_exactly_what_the_body_buys(harness, workers_src, tier):
-    r = harness.run("--dry-run", "--tier", tier, "--duration", "2.0", "--motion-clips", "2",
+#: Run under the workers interpreter: the producer's own grant for one request body, on the job documents the api writes
+#: for it (kitesforu-api ``podcast_services.create_job``), over the owners a plan cannot see. Built here, apart from
+#: ``verification_job.producer_job_doc``, so the pin does not grade the estimator with its own reading of the api.
+_BODY_GRANT_PROBE = r'''
+import json, sys
+sys.path.insert(0, sys.argv[1])
+from workers.stages.visuals.flags import job_opted_in
+from workers.stages.visuals.policy import policy_for_job, scene_budget_for
+body, short = json.loads(sys.argv[2]), sys.argv[3] == "true"
+vo = body.get("visual_options") or {}
+grants = []
+# The paid SubscriptionTier values (a free subscription's purchase is dropped by the api, and check-stored refuses that
+# run), the API key's own identity and a real account, premium either way.
+for sub in ("enthu", "pro", "pro_plus", "ultimate"):
+    for owner in ("test_user_e2e", "user_synthetic_owner"):
+        for premium in (False, True):
+            doc = {"user_id": owner, "subscription_tier": sub, "allow_premium": premium,
+                   "quality_tier": body["quality_tier"], "inputs": {"duration_min": body["duration_min"]}}
+            if vo:
+                doc["visual_options"] = dict(vo)
+            if body.get("wants_visuals") is True or vo.get("real_images") or vo.get("motion_clips"):
+                doc["wants_visuals"] = True
+            if short:
+                doc["format"] = "short_video"
+            p = policy_for_job(doc)
+            b = scene_budget_for(doc, p, opted_in=job_opted_in(doc), born_short=short)
+            bought = getattr(p, "purchased_hero_budget", None)
+            clips = max(p.hero_budget.max_hero_clips_per_job, bought.max_hero_clips_per_job if bought else 0)
+            grants.append({"stills": b.granted, "allow_paid": b.allow_paid, "clips": clips if p.allow_veo_hero else 0,
+                           "owner": owner, "sub": sub})
+print(json.dumps({"stills": max(g["stills"] for g in grants), "allow_paid": any(g["allow_paid"] for g in grants),
+                  "clips": max(g["clips"] for g in grants), "grants": grants}))
+'''
+
+_GRANTS: Dict[str, dict] = {}
+
+
+def _producer_grant(workers_src: str, body: dict, *, short: bool = False) -> dict:
+    """The most the producer grants ``body``: ``stills``, ``allow_paid``, ``clips``, and each owner's ``grants``."""
+    key = json.dumps([workers_src, body, short], sort_keys=True)
+    if key not in _GRANTS:
+        py = _workers_python()
+        if not py:
+            pytest.skip("no kitesforu-workers venv (set KFU_WORKERS_PYTHON): SKIPPED, not passed")
+        probe = subprocess.run([py, "-I", "-c", _BODY_GRANT_PROBE, workers_src, json.dumps(body),
+                                "true" if short else "false"], capture_output=True, text=True, timeout=180)
+        assert probe.returncode == 0, probe.stderr[-2000:]
+        _GRANTS[key] = json.loads(probe.stdout.strip().splitlines()[-1])
+    return _GRANTS[key]
+
+
+_CLIP_TERM = r"(?:up to )?(\d+) paid clip\(s\)(?: \((\d+) bought\))? \$([\d.]+)(?:-([\d.]+))?"
+_STILL_TERM = r"up to (\d+) paid still\(s\)(?: \((\d+) bought\))? \$([\d.]+)(?:-([\d.]+))?"
+
+
+@pytest.mark.parametrize("tier,clips,stills", [
+    ("low", "2", "on"), ("medium", "2", "on"), ("high", "2", "on"),
+    # A real owner at ultra is granted the plan's clips on fiction when it bought fewer (workers #3731).
+    ("ultra", "1", "on"),
+    # A clips-only purchase keeps the plan's stills, with paid generation open (workers #3731).
+    ("medium", "1", "off"),
+])
+def test_the_estimate_counts_what_the_producer_grants_for_the_body(harness, workers_src, tier, clips, stills):
+    """The counts priced are the producer's grant for this body (its own policy_for_job and scene_budget_for, the
+    largest over every owner the plan cannot see), never fewer, and every owner's grant is inside them. The ACK reason
+    still names what the body orders. On a workers tree where a purchase replaces the plan, the grant is the order."""
+    r = harness.run("--dry-run", "--tier", tier, "--duration", "2.0", "--motion-clips", clips, "--paid-stills", stills,
                     env={"WORKERS_SRC": workers_src})
     assert r.returncode == 0, r.stderr
-    vo = json.loads(r.stdout)["visual_options"]
+    body = json.loads(r.stdout)
+    vo = body["visual_options"]
+    grant = _producer_grant(workers_src, body)
     est = _est(r.stderr)
-    assert f"{vo['motion_clips']} paid clip(s)" in est
-    assert f"up to {vo['max_images']} paid still(s)" in est
-    assert f"paid_stills={vo['max_images']} " in r.stderr and f"motion_clips={vo['motion_clips']} " in r.stderr
-    # The money is the per-unit rows times what the body orders, and the total is the sum. A clip costs the
-    # SERVING cell (fal bound: the serving worker carries FAL_KEY) at the low end and the dearest reachable
-    # cell, fal or failover, at the high end (#175 round-5 cost F3).
+    assert f"motion_clips={vo['motion_clips']} " in r.stderr
+    assert (f"paid_stills={vo['max_images']} " in r.stderr) is (vo["max_images"] > 0)
+    m = re.search(_CLIP_TERM, est)
+    assert m and int(m.group(1)) == grant["clips"] >= vo["motion_clips"], (grant, est)
+    assert int(m.group(2) or m.group(1)) == vo["motion_clips"], est
+    # The money is the per-unit rows times the counts, and the total is the sum. A clip costs the SERVING cell (fal
+    # bound: the serving worker carries FAL_KEY) at the low end, for each clip bought, and the dearest reachable cell,
+    # fal or failover, at the high end, for each clip the producer may grant (#175 round-5 cost F3).
+    # An anchored cell needs a plate, and a plate needs paid generation: bought stills, or a grant that opens it.
+    anchors = vo["max_images"] > 0 or grant["allow_paid"]
     cells = _clip_cells(r.stderr)
-    clip_lo = min(v for k, v in cells.items() if k.startswith("fal:"))
-    clip_hi = max(cells.values())
-    m = re.search(r"(\d) paid clip\(s\) \$([\d.]+)(?:-([\d.]+))?", est)
-    assert m and abs(float(m.group(2)) - vo["motion_clips"] * clip_lo) < 0.006
-    assert abs(float(m.group(3) or m.group(2)) - vo["motion_clips"] * clip_hi) < 0.006
+    clip_lo = min(v for k, v in cells.items() if k.startswith("fal:") and (anchors or ":plain:" in k))
+    clip_hi = max(v for k, v in cells.items() if anchors or ":plain:" in k)
+    assert abs(float(m.group(3)) - vo["motion_clips"] * clip_lo) < 0.006
+    assert abs(float(m.group(4) or m.group(3)) - grant["clips"] * clip_hi) < 0.006
+    assert all(g["clips"] <= grant["clips"] for g in grant["grants"])
+    assert "visuals authors ~$0-0.15" in est
+    if grant["stills"] == 0:   # a tree where a clips-only purchase replaces the plan: no paid still, no plate
+        assert not grant["allow_paid"] and "paid still" not in est and "plate" not in est, (grant, est)
+        return
     lo_still, hi_still = _still_rows(r.stderr)
-    m = re.search(r"up to (\d) paid still\(s\) \$([\d.]+)-([\d.]+)", est)
-    assert m and abs(float(m.group(2)) - vo["max_images"] * lo_still) < 0.0006
-    assert abs(float(m.group(3)) - vo["max_images"] * hi_still * 2) < 0.006
-    # One plan's other paid pictures are in the total, and so is the authors band (cost F1, F2).
+    m = re.search(_STILL_TERM, est)
+    assert m and int(m.group(1)) == grant["stills"] >= vo["max_images"], (grant, est)
+    assert int(m.group(2) or m.group(1)) == vo["max_images"], est
+    assert abs(float(m.group(3)) - vo["max_images"] * lo_still) < 0.0006
+    assert abs(float(m.group(4)) - grant["stills"] * hi_still * 2) < 0.006
+    assert all(g["stills"] <= grant["stills"] for g in grant["grants"])
+    # One plan's other paid pictures are in the total (cost F1, F2).
     assert re.search(r"up to \d relimage base\(s\) \$0-[\d.]+", est), est
     assert re.search(r"up to 4 character plate\(s\) \$0-[\d.]+", est), est
-    assert "visuals authors ~$0-0.15" in est
     if tier == "low":   # the low band's text is its range; the high band prints two ranges in words
         head, rest = est.split(" = ", 1)
         lo_total, hi_total = (float(x) for x in re.match(r"~\$([\d.]+)-([\d.]+)$", head).groups())
@@ -292,13 +368,130 @@ def _still_rows(stderr: str):
 
 
 def test_the_estimate_moves_when_the_order_moves(harness, workers_src):
+    """Stopping the stills purchase moves the estimate. What it moves to is the producer's grant for the clips-only
+    body: no paid still on a tree where a purchase replaces the plan, the plan's stills where it is a floor under it."""
     on = harness.run("--dry-run", "--motion-clips", "1", env={"WORKERS_SRC": workers_src})
     off = harness.run("--dry-run", "--motion-clips", "1", "--paid-stills", "off", env={"WORKERS_SRC": workers_src})
     assert on.returncode == 0 and off.returncode == 0, (on.stderr, off.stderr)
-    assert json.loads(off.stdout)["visual_options"] == {"real_images": False, "max_images": 0, "motion_clips": 1}
+    off_body = json.loads(off.stdout)
+    assert off_body["visual_options"] == {"real_images": False, "max_images": 0, "motion_clips": 1}
     assert _est(on.stderr) != _est(off.stderr), "the estimate did not move when the body stopped buying stills"
-    assert "paid still" not in _est(off.stderr) and "paid_stills=" not in off.stderr
-    assert "up to 3 paid still(s)" in _est(on.stderr)
+    assert "paid_stills=" not in off.stderr
+    granted = _producer_grant(workers_src, off_body)["stills"]
+    if granted:
+        assert f"up to {granted} paid still(s) (0 bought) $0-" in _est(off.stderr), _est(off.stderr)
+    else:
+        assert "paid still" not in _est(off.stderr), _est(off.stderr)
+    assert f"up to {_producer_grant(workers_src, json.loads(on.stdout))['stills']} paid still(s)" in _est(on.stderr)
+
+
+# ---------------------------------------------------------------------------------------------
+# The grant, priced (workers #3731 round 1, what-got-worse 1): synthetic quotes, no producer tree
+# ---------------------------------------------------------------------------------------------
+
+def _purchase_body(*, tier: str = "medium", clips: int = 1, stills: str = "on") -> dict:
+    return verification_job.build_body(topic="t", duration="1.0", tier=tier, style="Explainer", visuals="auto", fmt="",
+                                       content_rating="", source_writeup="", language="en-US", motion_clips=clips,
+                                       paid_stills=stills)
+
+
+def _grant(stills: int, clips: int, *, allow_paid: bool = True, cap: float = 0.65, seconds: int = 6):
+    return verification_job.ProducerGrant(stills=stills, allow_paid=allow_paid, clips=clips, clip_usd_cap=cap,
+                                          clip_seconds=seconds)
+
+
+#: A synthetic clip quote: the plain cells are cheaper than the anchored ones, the dearest is an 8 s reference clip.
+_CLIPS = verification_job.ClipQuote(cells=tuple(
+    verification_job.ClipCell(bound, shape, pass_anchored, f"clip-{i}", secs, usd)
+    for i, (bound, shape, pass_anchored, secs, usd) in enumerate((
+        (True, "plain", False, 6, 0.36), (True, "anchored", True, 6, 0.40),
+        (True, "plain-beat-of-anchored-pass", True, 6, 0.40), (False, "plain", False, 6, 0.18),
+        (False, "anchored", True, 8, 0.64), (False, "plain-beat-of-anchored-pass", True, 6, 0.48)))),
+    cap_usd=0.65, budget_seconds=6)
+
+
+def test_the_low_end_prices_the_order_and_the_high_end_the_grant():
+    """A Studio purchase of 4 stills and 1 clip is granted 12 and the plan's 3: the high end adds the 8 extra stills
+    at the dearest row with its regen and the 2 extra clips at the dearest cell; the low end stays the order's."""
+    body = _purchase_body()
+    raised = verification_job.estimate(body, clips=_CLIPS, images=_IMAGES, grant=_grant(12, 3))
+    order = verification_job.estimate(body, clips=_CLIPS, images=_IMAGES, grant=_grant(4, 1))
+    assert "up to 3 paid clip(s) (1 bought) $0.36-1.92" in raised.text, raised.text
+    assert "up to 12 paid still(s) (4 bought) $0.16-3.22 (a dollar ceiling)" in raised.text, raised.text
+    assert "1 paid clip(s) $0.36-0.64" in order.text and "up to 4 paid still(s) $0.16-1.07" in order.text, order.text
+    assert raised.low == pytest.approx(order.low)
+    assert raised.high - order.high == pytest.approx(2 * 0.64 + 8 * 0.134 * 2)
+    assert any(d.startswith("grant: ") and "12 paid still(s) (4 bought)" in d for d in raised.detail), raised.detail
+
+
+def test_a_grant_below_the_order_still_prices_the_order():
+    """A producer flag this process reads differently from the serving worker (a short's Veo kill-switch) can grant
+    nothing here; what the body bought is still priced."""
+    body = _purchase_body()
+    est = verification_job.estimate(body, clips=_CLIPS, images=_IMAGES, grant=_grant(0, 0, allow_paid=False))
+    assert "1 paid clip(s) $0.36-0.64" in est.text and "up to 4 paid still(s)" in est.text, est.text
+
+
+@pytest.mark.parametrize("allow_paid,stills,clip_hi", [(False, 0, 0.36), (True, 3, 0.64)])
+def test_an_anchored_clip_is_reachable_only_where_the_grant_opens_paid_generation(allow_paid, stills, clip_hi):
+    body = _purchase_body(stills="off")
+    est = verification_job.estimate(body, clips=_CLIPS, images=_IMAGES, grant=_grant(stills, 1, allow_paid=allow_paid))
+    assert f"1 paid clip(s) {'$0.36' if clip_hi == 0.36 else '$0.36-0.64'} " in est.text + " ", est.text
+    assert ("plate" in est.text) is allow_paid and ("paid still" in est.text) is (stills > 0), est.text
+
+
+def test_a_purchase_is_never_priced_without_the_producers_grant():
+    with pytest.raises(verification_job.PricingUnavailable, match="the producer's grant was not given"):
+        verification_job.estimate(_purchase_body(), clips=_CLIPS, images=_IMAGES)
+
+
+@pytest.mark.parametrize("cap,seconds", [(0.80, 6), (0.65, 8)])
+def test_a_clip_on_a_larger_budget_than_the_quote_is_refused(cap, seconds):
+    """The clip cells are quoted on the purchase's own budget. If the producer may buy a clip on a dearer or longer
+    budget (the plan's, when it is the larger), clips x the quoted cell would under-price it: refuse."""
+    with pytest.raises(verification_job.PricingUnavailable, match="larger budget"):
+        verification_job.estimate(_purchase_body(), clips=_CLIPS, images=_IMAGES,
+                                  grant=_grant(4, 1, cap=cap, seconds=seconds))
+
+
+def test_the_grant_is_the_largest_over_every_owner_and_both_clip_routes():
+    """:func:`producer_grant` asks the producer once per owner shape (each subscription it reads, each plan owner,
+    premium on and off) and keeps the largest of each count. Fiction's clips are ``hero_budget``, non-fiction's the
+    purchase (``purchased_hero_budget``), and a purchase implies the visuals opt-in."""
+    from types import SimpleNamespace
+    seen: List[dict] = []
+
+    def policy_for_job(doc):
+        seen.append(doc)
+        plan = doc["subscription_tier"] == "studio" and doc["user_id"] != "test_user_e2e" and doc["allow_premium"]
+        fiction = SimpleNamespace(max_hero_clips_per_job=3 if plan else 1, max_clip_usd=0.65, max_seconds=6)
+        bought = SimpleNamespace(max_hero_clips_per_job=1, max_clip_usd=0.70, max_seconds=7)
+        return SimpleNamespace(allow_veo_hero=True, hero_budget=fiction, purchased_hero_budget=bought)
+
+    def scene_budget_for(doc, policy, *, opted_in, born_short):
+        return SimpleNamespace(granted=12 if opted_in and doc["subscription_tier"] == "studio" else 4,
+                               allow_paid=doc["subscription_tier"] == "creator")
+
+    w = {"policy_for_job": policy_for_job, "scene_budget_for": scene_budget_for, "subscriptions": ("creator", "studio"),
+         "job_opted_in": lambda doc: doc.get("wants_visuals") is True}
+    body = _purchase_body()
+    g = verification_job.producer_grant(w, body, short=False)
+    assert (g.stills, g.allow_paid, g.clips, g.clip_usd_cap, g.clip_seconds, g.owners) == (12, True, 3, 0.70, 7, 8)
+    assert {(d["subscription_tier"], d["user_id"], d["allow_premium"]) for d in seen} == {
+        (s, o, p) for s in ("creator", "studio") for o in verification_job.PLAN_OWNERS for p in (False, True)}
+    assert all(d["visual_options"] == body["visual_options"] and d["wants_visuals"] is True for d in seen)
+    assert all(d["inputs"]["duration_min"] == 1.0 and d["quality_tier"] == "medium" for d in seen)
+
+
+def test_the_job_document_follows_what_the_api_writes():
+    """An explicit opt-out drops the purchase (the api's ``visuals_opt_out`` wins), and a born-short carries the
+    short format the producer reads."""
+    doc = verification_job.producer_job_doc
+    out = doc(dict(_purchase_body(), visuals_opt_out=True), subscription="ultimate", owner="user_x", allow_premium=True,
+              short=False)
+    assert "visual_options" not in out and "wants_visuals" not in out and out["visuals_opt_out"] is True, out
+    short = doc(_purchase_body(), subscription="ultimate", owner="user_x", allow_premium=True, short=True)
+    assert short["format"] == "short_video" and short["wants_visuals"] is True, short
 
 
 def test_stills_are_counted_once_alongside_legacy_visuals(harness, workers_src):
@@ -758,9 +951,10 @@ def test_help_documents_what_the_script_does(harness):
 
 @pytest.mark.parametrize("clips,duration,stills,warns", [
     ("1", "0.167", "on", True), ("1", "0.3", "on", False), ("2", "0.3", "on", True), ("3", "2.0", "on", False),
-    # exactly half (6 s of 12 s) does not warn: the boundary is "more than half" (critic F4 X8). Clips only, so
-    # no anchored cell is reachable and the longest clip is the plain 6 s one.
-    ("1", "0.2", "off", False),
+    # exactly half (6 s of 12 s) does not warn: the boundary is "more than half" (critic F4 X8). Clips only: where
+    # the grant keeps paid generation closed no anchored cell is reachable and the longest clip is the plain 6 s one;
+    # where it opens it (workers #3731), the 8 s anchored clip is, and it warns ("grant").
+    ("1", "0.2", "off", "grant"),
     # the same episode WITH stills: an anchored no-key cell is an 8 s Veo reference clip, more than half of 12 s
     # (workers #3280 round-1 design D6: the warning used the budget's 6 s)
     ("1", "0.2", "on", True),
@@ -770,6 +964,8 @@ def test_the_clip_warning_fires_when_clips_cover_over_half_the_episode(harness, 
     r = harness.run("--dry-run", "--motion-clips", clips, "--duration", duration, "--paid-stills", stills,
                     env={"WORKERS_SRC": workers_src})
     assert r.returncode == 0, r.stderr
+    if warns == "grant":
+        warns = _producer_grant(workers_src, json.loads(r.stdout))["allow_paid"]
     assert ("more than half of it" in r.stderr) is warns, r.stderr
 
 
@@ -984,16 +1180,25 @@ def test_the_serving_cell_is_a_fal_row(harness, workers_src):
         assert ("fal" in provider) is (side == "fal"), (key, provider)
 
 
-def test_without_paid_stills_no_plate_and_no_anchored_clip_is_priced(harness, workers_src):
+def test_a_plate_and_an_anchored_clip_are_priced_only_where_the_grant_opens_paid_generation(harness, workers_src):
+    """A clips-only purchase: where the producer keeps paid generation closed, no plate, no still and no anchored clip
+    is priced; where it opens it (the plan's stills kept under the purchase, workers #3731), all three are."""
     r = harness.run("--dry-run", "--motion-clips", "2", "--paid-stills", "off", env={"WORKERS_SRC": workers_src})
     assert r.returncode == 0, r.stderr
     est = _est(r.stderr)
-    assert "plate" not in est and "relimage" not in est and "paid still" not in est
-    assert "(unreachable: no paid stills, so no plate)" in r.stderr
+    grant = _producer_grant(workers_src, json.loads(r.stdout))
     cells = _clip_cells(r.stderr)
     plain_hi = max(v for k, v in cells.items() if ":plain:" in k)
-    m = re.search(r"2 paid clip\(s\) \$([\d.]+)(?:-([\d.]+))?", est)
-    assert m and abs(float(m.group(2) or m.group(1)) - 2 * plain_hi) < 0.006, "an unreachable anchored cell set the ceiling"
+    m = re.search(_CLIP_TERM, est)
+    assert m, est
+    if grant["allow_paid"]:
+        assert "unreachable" not in r.stderr and "character plate" in est and "paid still" in est, est
+        assert abs(float(m.group(4) or m.group(3)) - grant["clips"] * max(cells.values())) < 0.006, est
+    else:
+        assert "plate" not in est and "relimage" not in est and "paid still" not in est
+        assert "(unreachable: no paid stills, so no plate)" in r.stderr
+        assert abs(float(m.group(4) or m.group(3)) - 2 * plain_hi) < 0.006, \
+            "an unreachable anchored cell set the ceiling"
 
 
 def test_the_quote_never_reads_a_sheet_catalog(tmp_path, monkeypatch):
