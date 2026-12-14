@@ -53,18 +53,18 @@ without it). Two image-side bounds are RESTATEMENTS of producer rules, and :clas
   and claims lenses), so a clip is the fal-bound cell, and every non-zero ``costs.visuals_veo`` they read was
   exactly that price per clip. The no-key cells are the FAILOVER range, reachable when fal is unavailable,
   and they set the high end. A cell whose PASS is anchored needs a character plate, and a plate needs paid
-  generation (workers ``scene_budget`` passes ``allow_paid=real_images``), so with ``--paid-stills off`` only the
-  plain cells are reachable.
+  generation (the grant's ``allow_paid``), so where the grant keeps paid generation closed only the plain cells
+  are reachable.
 * **One plan's paid pictures** (#175 round-5 cost F1, claims D1). Workers book paid images at five dispatch
   sites (``image_cost_ledger``). This bounds the three a non-short purchase reaches, per PLAN:
-  * scene stills, ``max_images`` of them: cheapest enabled, unretired ``per image`` row x1 up to the dearest
+  * scene stills, the GRANTED count (below): cheapest enabled, unretired ``per image`` row x1 up to the dearest
     x(1 + ``verify.regen_policy.SCENE_VERIFY_REGENS_PER_BEAT``). That high end is a DOLLAR ceiling, not a render
     count: a job can book more renders on cheaper rows (round-6 cost C2: 072c32c4 booked 8 on a grant of 3, all
     at $0.039). A verify REJECT can add a render on another row; not bounded. The scene-verify vision judge
     (one check per paid still and clip, well under $0.01 per run, not booked under ``costs.*``) is not added;
-  * relimage bases: ``scene_budget.relimage_cap(max_images, allow_paid)`` of them, at
+  * relimage bases: ``scene_budget.relimage_cap(granted, allow_paid)`` of them, at
     ``image_cost_ledger.price_of(RELIMAGE)``, the price the ledger books them at. Since workers #3279 a
-    relimage draws on the same grant as a scene still, so one pass KEEPS at most ``max_images`` paid
+    relimage draws on the same grant as a scene still, so one pass KEEPS at most the granted count of paid
     pictures, relimages included; adding the bases on top of the stills keeps the dearer price of a
     relimage inside the DOLLAR ceiling, and is not a count of what one pass keeps;
   * character reference plates: up to ``character_anchors.ANCHOR_PLATE_BUDGET`` new plates per plan, drawn on
@@ -85,10 +85,17 @@ without it). Two image-side bounds are RESTATEMENTS of producer rules, and :clas
   that ran both: the costliest low 1-min job's non-visual cost was $0.298, against $0.15 for the scaled band
   (round-6 claims 1). So the high end is the larger of the two.
 
-A purchased clip lands on the PURCHASED arm only. ``policy_for_job`` replaces the hero budget when
-``vo_motion > 0`` and sizes the entitlement allowance only when ``vo_motion == 0``. So a job that
-buys clips never also draws entitlement clips ($0.45/4 s: veo-3.1-lite $0.12 or
-minimax/h3/reference-to-video $0.30, the arm workers #3273 discusses).
+WHAT IS COUNTED IS THE PRODUCER'S GRANT, NOT THE ORDER (kitesforu-workers #3731 round 1, what-got-worse 1)
+-----------------------------------------------------------------------------------------------------------
+A purchase can be a floor under the owner's plan rather than the whole budget: from workers #3731 the producer
+grants the larger of the plan and the purchase, stills and clips alike (Studio buys 4 stills and is granted 12; a
+clips-only purchase keeps the plan's stills, with paid generation open; at ultra a real owner who bought 1 clip gets
+the plan's 3 on fiction). So the counts priced are the producer's own (:func:`producer_grant`):
+``scene_budget_for(...).granted`` and ``.allow_paid`` for the stills, and for the clips ``hero_budget`` (the count on
+fiction, the plan's when it is larger) and ``purchased_hero_budget`` (the clips bought, the count on non-fiction).
+They are computed on the job document the api writes for this body, and maximized over every owner this plan cannot
+see: each subscription the producer reads, the API key's own identity and a real account, premium on and off. Never
+below what the body orders. On a workers tree where a purchase replaces the plan, the grant IS the order.
 
 Offline and $0. ``plan`` reads a local tree, and ``check-stored`` and ``status-fields`` read text
 handed to them. No command here makes a network call.
@@ -449,12 +456,16 @@ class ImageQuote:
     def high(self) -> float:  # one still's dollar ceiling: the dearest row, times its render and its regen(s)
         return self.dearest[1] * (1 + self.regens)
 
-    def terms(self, n_stills: int) -> List[Tuple[float, float, str]]:
-        lo_still, hi_still = n_stills * self.low, n_stills * self.high
+    def terms(self, n_stills: int, bought: Optional[int] = None) -> List[Tuple[float, float, str]]:
+        """The plan's paid-picture terms for ``n_stills`` granted. The low end prices the stills ``bought`` (all
+        ``n_stills`` when not given) and the high end every still granted: a grant is a ceiling, not a quota."""
+        n_bought = n_stills if bought is None else min(bought, n_stills)
+        lo_still, hi_still = n_bought * self.low, n_stills * self.high
         n_rel = int(self.relimage_cap(n_stills, n_stills > 0))
         rel_hi = n_rel * self.relimage_usd
         plate_hi = self.plate_budget * self.dearest_plate_row[1] if n_stills > 0 else 0.0
-        out = [(lo_still, hi_still, f"up to {n_stills} paid still(s) {_span(lo_still, hi_still)} (a dollar ceiling)")]
+        count = f"up to {n_stills} paid still(s)" + (f" ({n_bought} bought)" if n_bought != n_stills else "")
+        out = [(lo_still, hi_still, f"{count} {_span(lo_still, hi_still)} (a dollar ceiling)")]
         if n_rel:
             out.append((0.0, rel_hi, f"up to {n_rel} relimage base(s) {_span(0.0, rel_hi)}"))
         if plate_hi:
@@ -482,6 +493,35 @@ class ImageQuote:
             "not added: the scene-verify vision judge (one check per paid still and clip, ~300-500 vision tokens, "
             "well under $0.01 per run, not booked under costs.*)",
         ]
+
+
+@dataclass(frozen=True)
+class ProducerGrant:
+    """The most the producer grants one body: :func:`producer_grant`, the largest over every owner the plan cannot
+    see."""
+    stills: int            # scene_budget_for(...).granted
+    allow_paid: bool       # scene_budget_for(...).allow_paid: paid generation is open, so a plate is reachable
+    clips: int             # hero_budget (fiction) or purchased_hero_budget (non-fiction), whichever has more clips
+    clip_usd_cap: float    # the dearest per-clip cap on those budgets
+    clip_seconds: int      # the longest per-clip length on those budgets
+    owners: int = 0        # how many owner shapes were asked
+
+    def detail(self, body: Dict[str, Any]) -> str:
+        return (f"grant: kitesforu-workers policy_for_job + scene_budget_for on the job the api writes for this body, "
+                f"the largest over {self.owners} owner shapes (each subscription, the key's identity and a real "
+                f"account, premium on and off): {self.stills} paid still(s) ({ordered_stills(body)} bought), paid "
+                f"generation {'open' if self.allow_paid else 'closed'}; {self.clips} clip(s) "
+                f"({ordered_clips(body)} bought): hero_budget on fiction, purchased_hero_budget on non-fiction")
+
+
+def counts_to_price(body: Dict[str, Any], grant: Optional[ProducerGrant]) -> Tuple[int, int, bool]:
+    """``(stills, clips, anchors_possible)``: what the body orders, raised to what the producer grants for it. Never
+    below the order, so a producer flag this process reads differently from the serving worker (a short's Veo
+    kill-switch) cannot price a purchase at $0."""
+    stills, clips = ordered_stills(body), ordered_clips(body)
+    if grant is None:
+        return stills, clips, stills > 0
+    return max(stills, grant.stills), max(clips, grant.clips), stills > 0 or grant.allow_paid
 
 
 @dataclass
@@ -525,10 +565,12 @@ def _visuals_may_render(body: Dict[str, Any]) -> bool:
 
 
 def estimate(body: Dict[str, Any], *, clips: Optional[ClipQuote] = None,
-             images: Optional[ImageQuote] = None, short: bool = False) -> Estimate:
-    """The estimate for exactly this body. Raises :class:`PricingUnavailable` when the body buys
-    clips or stills and the matching quote is absent. It refuses rather than print a number that
-    leaves out what is bought."""
+             images: Optional[ImageQuote] = None, short: bool = False,
+             grant: Optional[ProducerGrant] = None) -> Estimate:
+    """The estimate for this body: the clips and stills the producer may GRANT for it (:func:`counts_to_price`).
+    Raises :class:`PricingUnavailable` when the body buys clips and the producer's grant is absent, when a count to
+    price has no matching quote, or when the producer may buy a clip on a larger budget than the one quoted. It refuses
+    rather than print a number that leaves out what may be bought."""
     tier = str(body.get("quality_tier"))
     duration = float(body.get("duration_min") or 0)
     terms: List[Tuple[Optional[float], Optional[float], str]] = [_audio_term(tier, duration)]
@@ -537,19 +579,31 @@ def estimate(body: Dict[str, Any], *, clips: Optional[ClipQuote] = None,
         terms.append((_LEGACY_VISUALS_BAND[0], _LEGACY_VISUALS_BAND[1], _LEGACY_VISUALS_BAND[2]))
     elif _visuals_may_render(body):
         terms.append(_AUTHORS_BAND)
-    n_stills = ordered_stills(body)
-    n_clips = ordered_clips(body)
+    if grant is None and ordered_clips(body) > 0:
+        raise PricingUnavailable(f"the body buys {ordered_clips(body)} clip(s) and the producer's grant was not given: "
+                                 "the order alone under-counts a purchase the plan raises")
+    n_stills, n_clips, anchors = counts_to_price(body, grant)
+    if grant is not None:
+        detail.append(grant.detail(body))
     if n_clips > 0:
         if clips is None:
-            raise PricingUnavailable(f"the body buys {n_clips} clip(s) and no clip quote was given")
-        anchors = n_stills > 0
-        lo, hi = n_clips * clips.serving_low(anchors_possible=anchors), n_clips * clips.high(anchors_possible=anchors)
-        terms.append((lo, hi, f"{n_clips} paid clip(s) {_span(lo, hi)}"))
+            raise PricingUnavailable(f"the producer may grant {n_clips} clip(s) and no clip quote was given")
+        if grant is not None and (grant.clip_usd_cap > clips.cap_usd + 1e-9
+                                  or grant.clip_seconds > clips.budget_seconds):
+            raise PricingUnavailable(
+                f"the producer may buy a clip on a larger budget (cap ${grant.clip_usd_cap:.2f}, "
+                f"{grant.clip_seconds}s) than the one quoted (cap ${clips.cap_usd:.2f}, {clips.budget_seconds}s): "
+                "the quote would under-price it")
+        # The low end prices the clips bought, the high end every clip the producer may grant (a ceiling).
+        bought = ordered_clips(body)
+        lo, hi = bought * clips.serving_low(anchors_possible=anchors), n_clips * clips.high(anchors_possible=anchors)
+        count = f"{n_clips} paid clip(s)" if n_clips == bought else f"up to {n_clips} paid clip(s) ({bought} bought)"
+        terms.append((lo, hi, f"{count} {_span(lo, hi)}"))
         detail += clips.detail(anchors_possible=anchors)
     if n_stills > 0:
         if images is None:
-            raise PricingUnavailable(f"the body buys up to {n_stills} still(s) and no still quote was given")
-        terms += images.terms(n_stills)
+            raise PricingUnavailable(f"the producer may grant up to {n_stills} still(s) and no still quote was given")
+        terms += images.terms(n_stills, bought=ordered_stills(body) if grant is not None else None)
         detail += images.detail(n_stills)
         if short:
             terms.append((0.0, 0.0, "born-short photoreal/referent stills NOT BOUNDED here"))
@@ -744,10 +798,12 @@ def _workers(workers_src: str):
             warnings.simplefilter("ignore")
             from workers.common.model_eol import is_past_eol
             from workers.common.pricing import iter_model_rows
+            from workers.common.tier_resolution import TIER_ALIASES
             from workers.stages.visuals import image_cost_ledger
             from workers.stages.visuals.character_anchors import ANCHOR_PLATE_BUDGET
+            from workers.stages.visuals.flags import job_opted_in
             from workers.stages.visuals.hero_clip_choice import SKIP_SELECT_FAILED, quote_hero_clip
-            from workers.stages.visuals.policy import policy_for_job
+            from workers.stages.visuals.policy import policy_for_job, scene_budget_for
             from workers.stages.visuals.scene_budget import relimage_cap
             from workers.stages.visuals.verify.regen_policy import SCENE_VERIFY_REGENS_PER_BEAT
             from workers.stages.visuals.video.catalog import _truthy, video_models
@@ -755,6 +811,7 @@ def _workers(workers_src: str):
         raise PricingUnavailable(f"the workers selector did not import from {workers_src} under "
                                  f"{sys.executable}: {type(exc).__name__}: {exc}") from exc
     return dict(is_past_eol=is_past_eol, iter_model_rows=iter_model_rows, policy_for_job=policy_for_job,
+                scene_budget_for=scene_budget_for, job_opted_in=job_opted_in, subscriptions=tuple(TIER_ALIASES),
                 quote_hero_clip=quote_hero_clip, select_failed=SKIP_SELECT_FAILED, truthy=_truthy,
                 video_models=video_models, relimage_cap=relimage_cap, plate_budget=ANCHOR_PLATE_BUDGET,
                 regens=SCENE_VERIFY_REGENS_PER_BEAT,
@@ -854,6 +911,65 @@ def quote_paid_images(w: Dict[str, Any]) -> ImageQuote:
         raise PricingUnavailable("the workers catalog has no enabled IMAGE row priced per image")
     return ImageQuote(rows=tuple(rows), relimage_usd=float(w["relimage_usd"]),
                       relimage_cap=w["relimage_cap"], plate_budget=int(w["plate_budget"]), regens=int(w["regens"]))
+
+
+#: The owners a plan cannot tell apart: the API key's own identity (the script's default owner, a QA identity to the
+#: producer) and a real account (``--on-behalf-of user_…``; a synthetic id the producer's QA list never holds).
+PLAN_OWNERS = ("test_user_e2e", "user_synthetic_owner")
+
+
+def producer_job_doc(body: Dict[str, Any], *, subscription: str, owner: str, allow_premium: bool,
+                     short: bool) -> Dict[str, Any]:
+    """The job document the api writes for ``body`` (kitesforu-api ``podcast_services.create_job``), in the keys the
+    producer's grant reads. A purchase implies the visuals opt-in, and an explicit opt-out drops the purchase. The
+    owner, its subscription and the premium flag are not in the body, so the caller asks for each
+    (:func:`producer_grant`)."""
+    opted_out = bool(body.get("visuals_opt_out"))
+    vo = {} if opted_out else dict(_visual_options(body))
+    doc: Dict[str, Any] = {"user_id": owner, "subscription_tier": subscription, "allow_premium": allow_premium,
+                           "quality_tier": body.get("quality_tier") or "medium",
+                           "inputs": {"duration_min": float(body.get("duration_min") or 0)}}
+    if vo:
+        doc["visual_options"] = vo
+    if body.get("wants_visuals") is True or vo.get("real_images") or int(vo.get("motion_clips") or 0) > 0:
+        doc["wants_visuals"] = True
+    if opted_out:
+        doc["visuals_opt_out"] = True
+    if short or body.get("format"):
+        doc["format"] = "short_video" if short else body["format"]
+    return doc
+
+
+def producer_grant(w: Dict[str, Any], body: Dict[str, Any], *, short: bool) -> ProducerGrant:
+    """The most the producer may spend on ``body``: its own ``policy_for_job`` and ``scene_budget_for`` on
+    :func:`producer_job_doc`, over every owner this plan cannot see (each subscription the producer reads, each of
+    :data:`PLAN_OWNERS`, premium on and off). Some of those shapes are ones the api never writes (it drops a free
+    subscription's purchase), which can only raise the maximum, never lower it. SELECTION ONLY: pure functions."""
+    stills = clips = seconds = asked = 0
+    allow_paid, cap = False, 0.0
+    for subscription in sorted(w["subscriptions"]):
+        for owner in PLAN_OWNERS:
+            for allow_premium in (False, True):
+                doc = producer_job_doc(body, subscription=subscription, owner=owner, allow_premium=allow_premium,
+                                       short=short)
+                policy = w["policy_for_job"](dict(doc))
+                budget = w["scene_budget_for"](dict(doc), policy, opted_in=bool(w["job_opted_in"](doc)),
+                                               born_short=short)
+                asked += 1
+                stills = max(stills, int(budget.granted))
+                allow_paid = allow_paid or bool(budget.allow_paid)
+                if not policy.allow_veo_hero:
+                    continue
+                # Fiction runs hero_budget (the plan's count when it is larger); non-fiction runs the clips bought.
+                # A tree that predates workers #3731 has no purchased_hero_budget: there hero_budget IS the purchase.
+                for hero in (policy.hero_budget, getattr(policy, "purchased_hero_budget", None)):
+                    if hero is None or int(hero.max_hero_clips_per_job) <= 0:
+                        continue
+                    clips = max(clips, int(hero.max_hero_clips_per_job))
+                    cap = max(cap, float(hero.max_clip_usd))
+                    seconds = max(seconds, int(hero.max_seconds))
+    return ProducerGrant(stills=stills, allow_paid=allow_paid, clips=clips, clip_usd_cap=cap, clip_seconds=seconds,
+                         owners=asked)
 
 
 # ---------------------------------------------------------------------------------------------
@@ -974,7 +1090,7 @@ def _plan(args: argparse.Namespace) -> Dict[str, Any]:
     # never `body`, so neither can describe a request that differs from what curl sends.
     sent = json.loads(payload)
     needs_ack, reason = ack_decision(sent)
-    clip_quote = image_quote = None
+    clip_quote = image_quote = grant = None
     if ordered_clips(sent) > 0 or ordered_stills(sent) > 0:
         if not args.workers_src:
             raise PricingUnavailable("this body buys clips or stills, and no --workers-src was given to price them")
@@ -984,9 +1100,11 @@ def _plan(args: argparse.Namespace) -> Dict[str, Any]:
         try:
             with contextlib.redirect_stdout(noise), contextlib.redirect_stderr(noise):
                 w = _workers(args.workers_src)
-                if ordered_clips(sent) > 0:
+                grant = producer_grant(w, sent, short=args.short == "true")
+                n_stills, n_clips, _ = counts_to_price(sent, grant)
+                if n_clips > 0:
                     clip_quote = quote_purchased_clips(w, sent, aspect="9:16" if args.short == "true" else "16:9")
-                if ordered_stills(sent) > 0:
+                if n_stills > 0:
                     image_quote = quote_paid_images(w)
         except Exception as exc:
             tail = "\n".join(noise.getvalue().strip().splitlines()[-15:])
@@ -995,11 +1113,11 @@ def _plan(args: argparse.Namespace) -> Dict[str, Any]:
             if isinstance(exc, PricingUnavailable):
                 raise
             raise PricingUnavailable(f"the workers selector raised {type(exc).__name__}: {exc}") from exc
-    est = estimate(sent, clips=clip_quote, images=image_quote, short=args.short == "true")
+    est = estimate(sent, clips=clip_quote, images=image_quote, short=args.short == "true", grant=grant)
     detail = list(est.detail)
     if detail and args.catalog_label:
         detail.insert(0, f"priced from {args.catalog_label}")
-    warn = (clip_coverage_warning(sent, clip_quote.longest_seconds(anchors_possible=ordered_stills(sent) > 0))
+    warn = (clip_coverage_warning(sent, clip_quote.longest_seconds(anchors_possible=counts_to_price(sent, grant)[2]))
             if clip_quote else [])
     return {"payload": payload, "est": est.text, "est_low": est.low, "est_high": est.high,
             "est_detail": detail, "needs_ack": needs_ack, "ack_reason": reason, "warnings": warn}
