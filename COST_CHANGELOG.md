@@ -5,18 +5,12 @@ Per Tenet 7 (cost transparency): every change affecting per-unit cost is documen
 ## 2026-12-14 — the writeup estimate's high end prices the output caps the request seam sends (`--writeup` ~$0.001-0.017 → ~$0.001-0.072)
 
 **Files:** `scripts/verification_flows.py`, `tests/test_verification_flows.py`, this entry.
-COST-NEUTRAL because only the printed estimate changes; no request a run sends changes. On gpt-5.6-luna research goes out
-at 8,000 then 16,000 output tokens and drafting at 12,000 then 24,000: the high end is those 60,000 at $1.20/M, output
-only. It covers the median booked writeup at either booking rate (3,344 to 33,440 tokens). **Pricing-page implication:** none.
+COST-NEUTRAL because only the printed estimate changes; no request a run sends changes. **Pricing-page implication:** none.
 
-## 2026-12-14 — the verification estimate's clip high end stops at the producer's per-job clip ceiling ($0)
+## 2026-12-14 — the verification estimate's clip high end stops at the producer's per-job clip ceiling (`--tier high --motion-clips 1`, 5 min: ~$1.37-8.23 → ~$1.37-6.96)
 
 **Files:** `scripts/verification_job.py`, `tests/test_create_verification_job.py`, this entry.
-COST-NEUTRAL because only the printed estimate changes: no provider call, no job, and the body sent is unchanged. The
-producer refuses a clip past `HeroBudget.total_usd_cap()`, so a grant above the order now prices its clips up to that
-ceiling, never below the clips bought: on workers 33f6397f0, `--tier high --motion-clips 1` at 5 min ~$1.37-8.23 →
-~$1.37-6.96 (clips $0.36-1.92 → $0.36-0.65), at 3 min ~$7.59 → ~$6.96; ultra, 2 clips, 1 min, clips $0.72-1.92 → $0.72-1.30.
-4 bodies with no raised grant are unchanged (`create_verification_job.sh --dry-run`, both arms, `measure.sh`).
+COST-NEUTRAL because only the printed estimate changes: no provider call, no job, and the body sent is unchanged.
 **Pricing-page implication:** none.
 
 ## 2026-12-13 — the class and writeup estimates price gpt-5.6-luna, the model course-workers now sends (`--class` ~$0.55-6.42 → ~$0.49-6.34, `--writeup` ~$0.008-0.14 → ~$0.001-0.017; what a run buys is unchanged)
@@ -28,7 +22,8 @@ writeup research and writeup generate defaults from gpt-4o to gpt-5.6-luna; no c
 bills: the syllabus and 4 quiz calls go from ~$0.060-0.22 to ~$0.005-0.15 (low: the backup's gpt-4o medians at the
 least their tokens cost on luna, 0.08x; high: each call's two requests at the 8,000 and 16,000 output caps the request
 seam sends luna, the retry after an empty answer included). A writeup goes from ~$0.008-0.14 to ~$0.001-0.017 (the
-booked gpt-4o writeups' 3,344 to 14,400 tokens at luna's $0.20 input and $1.20 output rates), which leaves luna's
+booked gpt-4o writeups at luna's $0.20 input and $1.20 output rates; the median is 3,344 tokens only if it was booked at
+gpt-4o's $2.50/M, 33,440 at the $0.25/M default before course-workers #105, which the 2026-12-14 entry covers), which leaves luna's
 reasoning tokens out and says so, so whether the old writeup figure overstated is not shown. Both arms are `plan` from
 qa 92b44db and from this change on one kitesforu-workers b12714c5f tree. It prices course-workers main, not an older
 image a service may still serve.
