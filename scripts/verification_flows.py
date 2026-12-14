@@ -56,9 +56,29 @@ TOPIC_MIN_CHARS = 3
 #: The course-workers stage each flow's trigger reaches first, the one that refuses a shorter topic.
 _FIRST_STAGE = {"class": "class initiator", "writeup": "writeup research stage"}
 
-#: gpt-4o's $ per 1M input and output tokens: kitesforu-course-workers ``common/pricing.py``. gpt-4o has no
-#: ``model_catalog.csv`` row, so the course-workers fallback maps hold its rate.
-GPT_4O_USD_PER_MILLION = (2.50, 10.00)
+
+@dataclass(frozen=True)
+class LlmRates:
+    """One model and its $ per 1M input and output tokens, as kitesforu-course-workers ``common/pricing.py`` prices
+    it: the input rate from the model's ``model_catalog.csv`` LLM row, else ``_LLM_INPUT_FALLBACK_PER_MILLION``, else
+    the $0.25 floor; the output rate from ``_LLM_OUTPUT_PER_MILLION``, else 4x the input rate."""
+    model: str
+    usd_in_per_million: float
+    usd_out_per_million: float
+
+    def usd(self, input_tokens: int, output_tokens: int) -> float:
+        return (input_tokens * self.usd_in_per_million + output_tokens * self.usd_out_per_million) / 1_000_000
+
+    def floor_usd_of(self, billed_usd: float, billed_on: "LlmRates") -> float:
+        """The least the tokens that cost ``billed_usd`` on ``billed_on`` cost at these rates, whatever their unknown
+        split between input and output: each token costs at least the smaller of the two rate ratios as much."""
+        return billed_usd * min(self.usd_in_per_million / billed_on.usd_in_per_million,
+                                self.usd_out_per_million / billed_on.usd_out_per_million)
+
+
+#: The model every class and writeup call measured below was served by, at the rates its $ was computed at: gpt-4o's
+#: list price, $2.50 in and $10.00 out per 1M tokens. No call priced here sends it any more.
+MEASURED_ON = LlmRates("gpt-4o", 2.50, 10.00)
 
 #: The calls a class or writeup makes for its cover, which no estimate here prices. course-workers' class initiator and
 #: writeup research stage each acquire one through kitesforu-covercore, and the code caps no candidate image's size.
@@ -113,15 +133,23 @@ CLASS_DOORS = Doors(noun="class", create="/v1/classes", id_key="class_id", read=
 #: ``COURSE_TIER_WHEN_UNSTORED``, the same fact.
 LESSON_TIER = vj.COURSE_TIER_WHEN_UNSTORED
 
-#: Each class LLM call's output cap: ``max_tokens=4000`` on the syllabus call (course-workers ``class_syllabus``) and
-#: on each quiz call (``class_orchestrator/quiz_generator.py``).
+#: Each class LLM call's answer budget: ``max_tokens=4000`` on the syllabus call (course-workers ``class_syllabus``)
+#: and on each quiz call (``class_orchestrator/quiz_generator.py``).
 CLASS_CALL_MAX_TOKENS = 4000
+#: The model both calls send, at course-workers' rates: each file's ``DEFAULT_LLM_MODEL``, which an ``LLM_MODEL`` env
+#: would replace and no class service sets. It is the only model a call sends with ``ENABLE_CW_PROVIDER_AGNOSTIC``
+#: off, and the head of the call's failover chain with it on.
+CLASS_CALL_RATES = LlmRates("gpt-5.6-luna", 0.20, 1.20)
+#: The output cap of each request one class call can send on that model, a reasoning model: course-workers' request
+#: seam (``common/openai_request_shape.py``) asks for ``max_completion_tokens`` at twice the answer budget, and asks
+#: once more at twice that when the model answers nothing. Both requests carry the prompt and both are billed.
+CLASS_CALL_SENT_CAPS = (8000, 16000)
 
 
 @dataclass(frozen=True)
 class MeasuredCall:
     """One kind of class LLM call in the private backup of the classes deleted on 2026-11-08 (read-only, aggregates
-    only): how many record their token counts, every one gpt-4o, and $ per call at :data:`GPT_4O_USD_PER_MILLION`."""
+    only): how many record their token counts, every one served by :data:`MEASURED_ON`, and $ per call at its rates."""
     n: int
     median_usd: float
     max_usd: float
@@ -134,17 +162,15 @@ QUIZ_CALL = MeasuredCall(n=131, median_usd=0.01260, max_usd=0.02497, max_input_t
 
 
 def capped_call_usd(input_tokens: int) -> float:
-    """One gpt-4o call with its output at :data:`CLASS_CALL_MAX_TOKENS`. The code caps no input, so the caller names
-    it."""
-    rate_in, rate_out = GPT_4O_USD_PER_MILLION
-    return (input_tokens * rate_in + CLASS_CALL_MAX_TOKENS * rate_out) / 1_000_000
+    """One class call at :data:`CLASS_CALL_RATES` with every request it can send at its cap
+    (:data:`CLASS_CALL_SENT_CAPS`), each carrying the prompt. The code caps no input, so the caller names it."""
+    return sum(CLASS_CALL_RATES.usd(input_tokens, cap) for cap in CLASS_CALL_SENT_CAPS)
 
 
-def class_llm_usd(quizzes: int) -> Tuple[float, float, float]:
-    """The syllabus call and ``quizzes`` quiz calls, as ``(at the medians, at the maxima, capped)``: the measured
-    calls, and every output at the code's cap with the input at the measured maximum."""
-    return (SYLLABUS_CALL.median_usd + quizzes * QUIZ_CALL.median_usd,
-            SYLLABUS_CALL.max_usd + quizzes * QUIZ_CALL.max_usd,
+def class_llm_usd(quizzes: int) -> Tuple[float, float]:
+    """The syllabus call and ``quizzes`` quiz calls, as ``(low, high)``: the measured medians' tokens at the least
+    they cost at :data:`CLASS_CALL_RATES`, and every call at its caps with the input at the measured maximum."""
+    return (CLASS_CALL_RATES.floor_usd_of(SYLLABUS_CALL.median_usd + quizzes * QUIZ_CALL.median_usd, MEASURED_ON),
             capped_call_usd(SYLLABUS_CALL.max_input_tokens) + quizzes * capped_call_usd(QUIZ_CALL.max_input_tokens))
 
 
@@ -185,19 +211,26 @@ def class_estimate(body: Dict[str, Any], *, images: Optional[vj.ImageQuote]) -> 
     if lesson.low is None or lesson.high is None:
         raise vj.PricingUnavailable(f"a lesson at {LESSON_TIER} has no priced band: {lesson.text}")
     quizzes = class_quiz_calls(body)
-    llm_lo, llm_at_max, llm_hi = class_llm_usd(quizzes)
+    llm_lo, llm_hi = class_llm_usd(quizzes)
     lo, hi = llm_lo + n * lesson.low, llm_hi + n * lesson.high
     text = (f"unknown = ~{vj._span(lo, hi)} priced: the syllabus and {quizzes} quiz calls (one per lesson and a "
             f"cumulative one) ~{vj._span(llm_lo, llm_hi)} + {n} lesson episode(s) at {LESSON_TIER} "
             f"~{vj._span(n * lesson.low, n * lesson.high)} (each {lesson.text}) + NOT PRICED: {COVER_CALLS}")
+    rates, first_cap, retry_cap = CLASS_CALL_RATES, CLASS_CALL_SENT_CAPS[0], CLASS_CALL_SENT_CAPS[-1]
     detail = [
         f"lessons: the class door stores no tier, so each lesson job names none and the api runs it at {LESSON_TIER}",
-        f"the syllabus and quiz calls: gpt-4o, the model each service's failover chain leads with. The low end is "
-        f"their medians in the private backup of the classes deleted on 2026-11-08 ({SYLLABUS_CALL.n} syllabus "
-        f"calls, median {vj._usd(SYLLABUS_CALL.median_usd)} and max {vj._usd(SYLLABUS_CALL.max_usd)}; "
-        f"{QUIZ_CALL.n} quiz calls, median {vj._usd(QUIZ_CALL.median_usd)} and max {vj._usd(QUIZ_CALL.max_usd)}), "
-        f"{vj._usd(llm_at_max)} at their maxima. The high end is every output at the code's {CLASS_CALL_MAX_TOKENS}"
-        "-token cap, with the input at those maxima",
+        f"the syllabus and quiz calls: {rates.model}, each stage's default model and the head of its failover chain, "
+        f"at ${rates.usd_in_per_million:.2f} in and ${rates.usd_out_per_million:.2f} out per 1M tokens. The low end "
+        f"is their medians in the private backup of the classes deleted on 2026-11-08, all {MEASURED_ON.model} calls "
+        f"({SYLLABUS_CALL.n} syllabus calls, median {vj._usd(SYLLABUS_CALL.median_usd)} and max "
+        f"{vj._usd(SYLLABUS_CALL.max_usd)}; {QUIZ_CALL.n} quiz calls, median {vj._usd(QUIZ_CALL.median_usd)} and max "
+        f"{vj._usd(QUIZ_CALL.max_usd)}), at the least their tokens cost on {rates.model} "
+        f"({rates.floor_usd_of(1.0, MEASURED_ON):.2f}x their price; its reasoning tokens only add). The high end is "
+        f"every request a call can send at its output cap ({first_cap}, then {retry_cap} on the one retry after an "
+        f"empty answer, for the code's {CLASS_CALL_MAX_TOKENS}-token budget), each with the input at those maxima",
+        f"not priced: a failover attempt. With ENABLE_CW_PROVIDER_AGNOSTIC on, a call whose {rates.model} attempt "
+        "errors or fails its contract goes on to the next credentialed provider's model, and every attempt that "
+        "answered is billed",
         COVER_DETAIL,
     ] + list(lesson.detail)
     return vj.Estimate(text=text, low=None, high=None, detail=detail)
@@ -224,16 +257,30 @@ WRITEUP_DOORS = Doors(noun="writeup", create="/v1/writeups", id_key="writeup_id"
 #: doc and publishes none, and the course-workers stages resolve an absent tier to medium (``tier_models``).
 WRITEUP_TIER = "medium"
 
-#: What a writeup's research and generate calls are booked at, in $. course-workers books every writeup token at the
-#: model's INPUT rate (``calculate_llm_cost`` given no output count), so a booked figure is a floor of the bill, and
-#: at most ``GPT_4O_USD_PER_MILLION[1] / [0]`` (4x) below it. The median is over the 47 writeups in the private backup
-#: of the writeups deleted on 2026-11-08 that record a booked cost (of 58; the most was $0.036). The planner-v2 figure
-#: is the one MEASURED writeup of that arm, a medium blog_post of 1500 words (kitesforu-course-workers COST_CHANGELOG
-#: 2026-07-27, against $0.0139 on the single-shot arm). Which arm a format takes is the serving worker's flags and
-#: the format's writing profile. The single-shot arm's craft pass, one gpt-4o call of at most 6,000 output tokens, is
-#: booked by none of them (``craft_pass.py`` discards its usage), so it is in no figure here.
+#: The model a writeup's research and generate stages send, at course-workers' rates: the ``LLM_MODEL`` default in
+#: ``writeup_research/worker.py`` and ``writeup_generate/worker.py``, which no writeup service sets, and the head of
+#: each stage's failover chain. The craft pass sends the generate stage's.
+WRITEUP_CALL_RATES = LlmRates("gpt-5.6-luna", 0.20, 1.20)
+#: The craft pass's answer budget (``craft_pass.apply_craft_pass``: ``max_tokens=6000``) and the output cap of each
+#: request it can send on that model: twice the budget, and twice that again on the one retry after an empty answer.
+CRAFT_PASS_MAX_TOKENS = 6000
+CRAFT_PASS_SENT_CAPS = (12000, 24000)
+
+#: What a writeup's research and generate calls were booked at, in $, all on :data:`MEASURED_ON`. course-workers then
+#: booked every writeup token at the model's INPUT rate (``calculate_llm_cost`` given no output count; it books output
+#: at the output rate since), so a booked figure over that input rate is the writeup's tokens. The median is over the
+#: 47 writeups in the private backup of the writeups deleted on 2026-11-08 that record a booked cost (of 58; the most
+#: was $0.036). The planner-v2 figure is the one MEASURED writeup of that arm, a medium blog_post of 1500 words
+#: (kitesforu-course-workers COST_CHANGELOG 2026-07-27, against $0.0139 on the single-shot arm). Which arm a format
+#: takes is the serving worker's flags and the format's writing profile. The single-shot arm's craft pass is in none
+#: of them: it was booked by none of those writeups.
 WRITEUP_BOOKED_MEDIAN_USD = 0.00836
 WRITEUP_PLANNER_V2_BOOKED_USD = 0.0360
+
+
+def booked_tokens(booked_usd: float) -> int:
+    """The tokens a writeup booked at ``booked_usd``: every one was booked at :data:`MEASURED_ON`'s input rate."""
+    return round(booked_usd * 1_000_000 / MEASURED_ON.usd_in_per_million)
 
 
 def build_writeup_body(*, topic: str) -> Dict[str, Any]:
@@ -242,24 +289,33 @@ def build_writeup_body(*, topic: str) -> Dict[str, Any]:
 
 
 def writeup_estimate(body: Dict[str, Any]) -> vj.Estimate:
-    """Research and one format's generate, from the booked writeups: the median booked cost, up to the planner-v2
-    writeup's tokens all billed at gpt-4o's output rate. The cover's calls are NOT priced, and say so."""
+    """Research and one format's generate, from the booked writeups' tokens at :data:`WRITEUP_CALL_RATES`: the median
+    booked writeup's all at the input rate, up to the planner-v2 writeup's all at the output rate. The model's
+    reasoning tokens, the cover's calls and the craft pass are NOT priced, and say so."""
     formats = list(body.get("formats_requested") or [])
-    rate_in, rate_out = GPT_4O_USD_PER_MILLION
-    lo, hi = WRITEUP_BOOKED_MEDIAN_USD, WRITEUP_PLANNER_V2_BOOKED_USD * rate_out / rate_in
+    rates = WRITEUP_CALL_RATES
+    tokens_lo, tokens_hi = booked_tokens(WRITEUP_BOOKED_MEDIAN_USD), booked_tokens(WRITEUP_PLANNER_V2_BOOKED_USD)
+    lo, hi = rates.usd(tokens_lo, 0), rates.usd(0, tokens_hi)
     text = (f"unknown = ~{vj._span(lo, hi)} priced: research (1 LLM call) + generate ({len(formats)} format(s): "
-            f"{', '.join(formats)}) at {WRITEUP_TIER} + NOT PRICED: {COVER_CALLS}, and the craft pass")
+            f"{', '.join(formats)}) at {WRITEUP_TIER} + NOT PRICED: {COVER_CALLS}, the craft pass, and "
+            f"{rates.model}'s reasoning tokens")
     detail = [
         f"tier: the writeup door stores none, so its stages run at {WRITEUP_TIER}",
-        f"research + generate: the low end is the median booked cost of the 47 writeups in the private backup of the "
-        f"writeups deleted on 2026-11-08 that record one (max $0.036). The high end is the one MEASURED planner-v2 "
-        f"writeup (kitesforu-course-workers COST_CHANGELOG 2026-07-27: a medium blog_post of 1500 words, "
-        f"{vj._usd(WRITEUP_PLANNER_V2_BOOKED_USD)} booked, $0.0139 on the single-shot arm) with every token billed at "
-        f"gpt-4o's output rate: course-workers books every writeup token at the input rate. This format targets 250 "
-        f"words",
+        f"research + generate: {rates.model}, each stage's default model and the head of its failover chain, at "
+        f"${rates.usd_in_per_million:.2f} in and ${rates.usd_out_per_million:.2f} out per 1M tokens, on the tokens of "
+        f"{MEASURED_ON.model} writeups, every one booked at {MEASURED_ON.model}'s input rate. The low end is the "
+        f"median booked cost of the 47 writeups in the private backup of the writeups deleted on 2026-11-08 that "
+        f"record one (max $0.036), {tokens_lo:,} tokens, every token at the input rate. The high end is the one "
+        f"MEASURED planner-v2 writeup (kitesforu-course-workers COST_CHANGELOG 2026-07-27: a medium blog_post of 1500 "
+        f"words, {vj._usd(WRITEUP_PLANNER_V2_BOOKED_USD)} booked, $0.0139 on the single-shot arm), {tokens_hi:,} "
+        f"tokens, every token at the output rate. This format targets 250 words",
+        f"not priced: {rates.model}'s reasoning tokens, billed as output, which those {MEASURED_ON.model} writeups "
+        "had none of",
         COVER_DETAIL,
-        "not priced: the single-shot arm's craft pass, 1 gpt-4o call of at most 6,000 output tokens (about $0.06 at "
-        "that cap), which course-workers books none of",
+        f"not priced: the single-shot arm's craft pass, 1 {rates.model} call of at most {CRAFT_PASS_MAX_TOKENS:,} "
+        f"answer tokens, sent as {CRAFT_PASS_SENT_CAPS[0]:,} and asked once more at {CRAFT_PASS_SENT_CAPS[-1]:,} after "
+        f"an empty answer (about {vj._usd(rates.usd(0, sum(CRAFT_PASS_SENT_CAPS)))} at those caps, output only), "
+        "which none of those writeups booked",
     ]
     return vj.Estimate(text=text, low=None, high=None, detail=detail)
 

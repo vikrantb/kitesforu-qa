@@ -15,6 +15,7 @@ Offline and $0.
 from __future__ import annotations
 
 import ast
+import importlib.util
 import json
 import os
 import re
@@ -493,20 +494,123 @@ def _sent_max_tokens(source: str) -> list:
     return caps
 
 
-def test_the_class_llm_bound_is_the_codes_own():
-    """The class's syllabus and quiz calls are priced as gpt-4o with every output capped at 4000 tokens: the model
-    each call defaults to and the cap it sends, in course-workers' own call sites, at course-workers' own rates."""
-    for path in ("src/workers/stages/class_syllabus/worker.py",
-                 "src/workers/stages/class_orchestrator/quiz_generator.py"):
+#: Run on course-workers' ``src``, under an interpreter with httpx: ``call_llm_json`` for one model, once per
+#: ``[purpose, answer budget]`` asked and per key profile and flag state a class or writeup service can run, every
+#: request answered by a fake transport so nothing leaves the process. The first answer is empty, as a reasoning
+#: model's can be, and the next a JSON object. It prints each request's host, model and output cap, and the rates
+#: course-workers' pricing gives the model.
+_CALL_PROBE = r'''
+import asyncio, json, os, sys
+sys.path.insert(0, sys.argv[1])
+model, asks = sys.argv[2], json.loads(sys.argv[3])
+import httpx
+from workers.common import llm_provider_chain as chain, tier_models
+from workers.common.pricing import get_llm_cost_per_million_tokens, get_llm_output_cost_per_million_tokens
+sent = []
+def answer(request):
+    body = json.loads(request.content or b"{}")
+    sent.append([request.url.host, body.get("model"), body.get("max_completion_tokens", body.get("max_tokens"))])
+    done = len(sent) > 1
+    return httpx.Response(200, json={"choices": [{"message": {"content": "{}" if done else ""},
+                                                  "finish_reason": "stop" if done else "length"}],
+                                     "usage": {"prompt_tokens": 1, "completion_tokens": 1}})
+real_client = httpx.AsyncClient
+httpx.AsyncClient = lambda *a, **kw: real_client(*a, transport=httpx.MockTransport(answer), **kw)
+calls = {}
+for purpose, budget in asks:
+    for keys, flag in (("OPENAI_API_KEY", "0"), ("OPENAI_API_KEY", "1"),
+                       ("OPENAI_API_KEY ANTHROPIC_API_KEY GOOGLE_API_KEY", "1")):
+        for name in ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GOOGLE_API_KEY", "GOOGLE_AI_API_KEY",
+                     "CW_PROVIDER_CHAIN_COST_WEIGHT", "CW_PROVIDER_CHAIN_QUALITY_FLOOR"):
+            os.environ.pop(name, None)
+        os.environ.update(dict.fromkeys(keys.split(), "not-a-key"))
+        os.environ["ENABLE_CW_PROVIDER_AGNOSTIC"] = flag
+        del sent[:]
+        asyncio.run(chain.call_llm_json(system_prompt="s", user_prompt="u", default_model=model, max_tokens=budget,
+                                        purpose=tier_models.chain_purpose(purpose),
+                                        validate=chain.parses_as_json_object))
+        calls.setdefault(f"{purpose} {budget}", {})[f"{keys} flag={flag}"] = list(sent)
+print(json.dumps({"calls": calls,
+                  "rates": [get_llm_cost_per_million_tokens(model), get_llm_output_cost_per_million_tokens(model)]}))
+'''
+
+
+def _calls_as_sent(tmp_path: Path, model: str, asks: List[List[Any]]) -> Dict[str, Any]:
+    """:data:`_CALL_PROBE` on course-workers' ``src/workers/common`` and model catalog at origin/main. SKIPS only when
+    there is no checkout, or no httpx to run its provider chain with."""
+    if not (COURSE_WORKERS_REPO / ".git").exists():
+        pytest.skip(f"no checkout at {COURSE_WORKERS_REPO}: SKIPPED, not passed")
+    if importlib.util.find_spec("httpx") is None:
+        pytest.skip(f"{sys.executable} has no httpx for course-workers' provider chain: SKIPPED, not passed")
+    archive = subprocess.run(["git", "-C", str(COURSE_WORKERS_REPO), "archive", "origin/main", "--",
+                              "src/workers/__init__.py", "src/workers/common", "config/model_catalog.csv"],
+                             capture_output=True)
+    assert archive.returncode == 0, archive.stderr.decode()[-2000:]
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["tar", "-x", "-C", str(tmp_path)], input=archive.stdout, check=True)
+    probe = subprocess.run([sys.executable, "-I", "-c", _CALL_PROBE, str(tmp_path / "src"), model, json.dumps(asks)],
+                           capture_output=True, text=True, timeout=120)
+    assert probe.returncode == 0, probe.stderr[-2000:]
+    return json.loads(probe.stdout.strip().splitlines()[-1])
+
+
+def _assert_each_request_is(got: Dict[str, Any], ask: str, model: str, caps: Optional[tuple] = None) -> None:
+    """Under every key profile and flag state, each request of the call ``ask`` went to OpenAI with ``model``, and
+    at ``caps`` when they are named."""
+    runs = got["calls"][ask]
+    assert len(runs) == 3, runs
+    for profile, requests in runs.items():
+        assert requests and all(host == "api.openai.com" and sent == model for host, sent, _ in requests), \
+            (ask, profile, requests)
+        if caps is not None:
+            assert tuple(cap for _, _, cap in requests) == caps, (ask, profile, requests)
+
+
+def test_the_class_llm_bound_is_the_codes_own(tmp_path):
+    """The class's syllabus and quiz calls are priced as the model each call site defaults to, at the output caps
+    course-workers' request seam sends for the budget the call site asks, at course-workers' own rates for that model:
+    its call sites as written, and its provider chain, request seam and pricing run as its own code."""
+    rates = verification_flows.CLASS_CALL_RATES
+    for path, purpose in (("src/workers/stages/class_syllabus/worker.py", "planning"),
+                          ("src/workers/stages/class_orchestrator/quiz_generator.py", "quiz")):
         source = _origin_main_file(COURSE_WORKERS_REPO, path)
-        assert re.search(r'^DEFAULT_LLM_MODEL = "gpt-4o"$', source, flags=re.M), path
+        defaults = re.findall(r'^DEFAULT_LLM_MODEL = "([^"]+)"$', source, flags=re.M)
+        assert defaults == [rates.model], (path, defaults)
+        assert 'self.llm_model = os.getenv("LLM_MODEL", DEFAULT_LLM_MODEL)' in source, path
+        assert "default_model=self.llm_model," in source, path
+        assert f"purpose=tier_models.chain_purpose(tier_models.PURPOSE_{purpose.upper()})," in source, path
         caps = _sent_max_tokens(source)
         assert caps and set(caps) == {verification_flows.CLASS_CALL_MAX_TOKENS}, (path, caps)
-    pricing = _origin_main_file(COURSE_WORKERS_REPO, "src/workers/common/pricing.py")
-    found = [re.search(rf'{name} = \{{[^}}]*"gpt-4o": ([\d.]+)', pricing)
-             for name in ("_LLM_INPUT_FALLBACK_PER_MILLION", "_LLM_OUTPUT_PER_MILLION")]
-    rates = tuple(float(m.group(1)) for m in found if m)
-    assert rates == verification_flows.GPT_4O_USD_PER_MILLION, rates
+        got = _calls_as_sent(tmp_path / purpose, defaults[0], [[purpose, caps[0]]])
+        _assert_each_request_is(got, f"{purpose} {caps[0]}", rates.model, verification_flows.CLASS_CALL_SENT_CAPS)
+        assert tuple(got["rates"]) == (rates.usd_in_per_million, rates.usd_out_per_million), got["rates"]
+
+
+def test_the_writeup_model_and_the_craft_pass_caps_are_the_codes_own(tmp_path):
+    """A writeup's research and generate stages are priced as the model each defaults to, at course-workers' own rates
+    for it, and the craft pass, which is handed the generate stage's model, at the caps the request seam sends for
+    its budget."""
+    rates = verification_flows.WRITEUP_CALL_RATES
+    for path in ("src/workers/stages/writeup_research/worker.py", "src/workers/stages/writeup_generate/worker.py"):
+        defaults = re.findall(r'os\.getenv\("LLM_MODEL", "([^"]+)"\)', _origin_main_file(COURSE_WORKERS_REPO, path))
+        assert defaults == [rates.model], (path, defaults)
+    generate = ast.parse(_origin_main_file(COURSE_WORKERS_REPO, "src/workers/stages/writeup_generate/worker.py"))
+    handed = [ast.unparse(kw.value) for call in ast.walk(generate) if isinstance(call, ast.Call)
+              and getattr(call.func, "attr", "") == "apply_craft_pass" for kw in call.keywords
+              if kw.arg == "default_model"]
+    assert handed == ["self.llm_model"], handed
+    craft = ast.parse(_origin_main_file(COURSE_WORKERS_REPO, "src/workers/stages/writeup_generate/craft_pass.py"))
+    apply = next(n for n in craft.body if isinstance(n, ast.AsyncFunctionDef) and n.name == "apply_craft_pass")
+    budgets = [ast.literal_eval(kw.value) for call in ast.walk(apply) if isinstance(call, ast.Call)
+               for kw in call.keywords if kw.arg == "max_tokens"]
+    assert budgets == [verification_flows.CRAFT_PASS_MAX_TOKENS], budgets
+    asks = [["research", 4000], ["drafting", 6000], ["repair", verification_flows.CRAFT_PASS_MAX_TOKENS]]
+    got = _calls_as_sent(tmp_path, rates.model, asks)
+    for purpose, budget in asks[:2]:
+        _assert_each_request_is(got, f"{purpose} {budget}", rates.model)
+    _assert_each_request_is(got, f"repair {verification_flows.CRAFT_PASS_MAX_TOKENS}", rates.model,
+                            verification_flows.CRAFT_PASS_SENT_CAPS)
+    assert tuple(got["rates"]) == (rates.usd_in_per_million, rates.usd_out_per_million), got["rates"]
 
 
 # ---------------------------------------------------------------------------------------------
@@ -517,11 +621,21 @@ def test_a_class_is_priced_as_its_lessons_and_its_llm_calls_and_names_the_cover(
     body = json.loads(EXPECTED_CLASS_BODY)
     lesson = verification_job.estimate(verification_job.implied_episode_body(0.167, "medium"), images=_IMAGES)
     est = verification_flows.class_estimate(body, images=_IMAGES)
-    # 1 syllabus + 4 quiz calls: at the backup's medians, and with every output at 4000 tokens and the input at the
-    # backup's maxima (939 and 1552 tokens), at gpt-4o's $2.50 in and $10.00 out per 1M tokens.
-    llm_lo = 0.00937 + 4 * 0.01260
-    llm_hi = (939 * 2.50 + 4000 * 10.00) / 1e6 + 4 * (1552 * 2.50 + 4000 * 10.00) / 1e6
-    assert verification_flows.class_llm_usd(4) == pytest.approx((llm_lo, 0.01698 + 4 * 0.02497, llm_hi))
+    # 1 syllabus + 4 quiz calls on gpt-5.6-luna, $0.20 in and $1.20 out per 1M tokens.
+    # Low: the backup's gpt-4o medians ($0.00937 a syllabus call, $0.01260 a quiz call) at the least their tokens
+    # cost on luna, 0.08x (luna's $0.20 input over gpt-4o's $2.50; its $1.20 output over gpt-4o's $10.00 is 0.12x):
+    # 0.08 x (0.00937 + 4 x 0.01260) = 0.08 x 0.05977 = $0.0047816.
+    # High: each call's two requests, 8000 then (the retry after an empty answer) 16000 output tokens, each carrying
+    # the backup's maximum input (939 syllabus, 1552 quiz tokens): a syllabus call (2 x 939 x 0.20 + 24000 x 1.20)/1e6
+    # = $0.0291756, a quiz call (2 x 1552 x 0.20 + 24000 x 1.20)/1e6 = $0.0294208, so 0.0291756 + 4 x 0.0294208 =
+    # $0.1468588. gpt-4o's figures were $0.05977 and $0.2178675.
+    llm_lo = 0.08 * (0.00937 + 4 * 0.01260)
+    llm_hi = (2 * 939 * 0.20 + 24000 * 1.20) / 1e6 + 4 * (2 * 1552 * 0.20 + 24000 * 1.20) / 1e6
+    assert (llm_lo, llm_hi) == pytest.approx((0.0047816, 0.1468588))
+    assert verification_flows.class_llm_usd(4) == pytest.approx((llm_lo, llm_hi))
+    assert any(d.startswith("the syllabus and quiz calls: gpt-5.6-luna, ") and "(0.08x their price" in d
+               and "(8000, then 16000 on the one retry" in d for d in est.detail), est.detail
+    assert any(d.startswith("not priced: a failover attempt") for d in est.detail), est.detail
     span = verification_job._span
     assert est.low is None and est.high is None and est.text.startswith("unknown = "), est.text
     total = span(llm_lo + 3 * lesson.low, llm_hi + 3 * lesson.high)
@@ -538,7 +652,7 @@ def test_the_class_estimate_follows_its_lessons_and_their_length():
     body = {**json.loads(EXPECTED_CLASS_BODY), "total_lessons": 4, "lesson_duration_min": 1.0}
     lesson = verification_job.estimate(verification_job.implied_episode_body(1.0, "medium"), images=_IMAGES)
     est = verification_flows.class_estimate(body, images=_IMAGES)
-    llm_lo, _, llm_hi = verification_flows.class_llm_usd(5)
+    llm_lo, llm_hi = verification_flows.class_llm_usd(5)
     assert f"4 lesson episode(s) at medium ~{verification_job._span(4 * lesson.low, 4 * lesson.high)}" in est.text
     assert f"the syllabus and 5 quiz calls (one per lesson and a cumulative one) " \
            f"~{verification_job._span(llm_lo, llm_hi)}" in est.text
@@ -547,16 +661,22 @@ def test_the_class_estimate_follows_its_lessons_and_their_length():
 
 
 def test_a_writeup_is_priced_from_the_booked_writeups_and_names_the_cover():
-    """From the median booked writeup to the measured planner-v2 writeup with every token billed at gpt-4o's output
-    rate, 4 times the input rate it was booked at."""
+    """The booked gpt-4o writeups' tokens on gpt-5.6-luna: from the median booked writeup's, every token at luna's
+    input rate, to the measured planner-v2 writeup's, every token at its output rate."""
+    # Booked at gpt-4o's $2.50 input rate, $0.00836 is 3,344 tokens and $0.036 is 14,400. At luna's rates:
+    # 3,344 x $0.20/1M = $0.00067 and 14,400 x $1.20/1M = $0.01728 (gpt-4o's figures were $0.008 and $0.144).
+    # The craft pass at its caps: (12,000 + 24,000) x $1.20/1M = $0.0432.
     est = verification_flows.writeup_estimate(json.loads(EXPECTED_WRITEUP_BODY))
     assert est.low is None and est.high is None, est
-    assert est.text == ("unknown = ~$0.008-0.14 priced: research (1 LLM call) + generate (1 format(s): linkedin_post) "
+    assert est.text == ("unknown = ~$0.001-0.017 priced: research (1 LLM call) + generate (1 format(s): linkedin_post) "
                         "at medium + NOT PRICED: the cover's 1 concept call and up to 4 vision checks (gpt-4.1-mini), "
-                        "and the craft pass")
-    assert any("every token billed at gpt-4o's output rate" in d for d in est.detail), est.detail
+                        "the craft pass, and gpt-5.6-luna's reasoning tokens")
+    assert any(d.startswith("research + generate: gpt-5.6-luna, ") and "3,344 tokens, every token at the input rate" in d
+               and "14,400 tokens, every token at the output rate" in d for d in est.detail), est.detail
+    assert any(d.startswith("not priced: gpt-5.6-luna's reasoning tokens") for d in est.detail), est.detail
     assert any(d.startswith("not priced: the cover") for d in est.detail), est.detail
-    assert any(d.startswith("not priced: the single-shot arm's craft pass") for d in est.detail), est.detail
+    assert any(d.startswith("not priced: the single-shot arm's craft pass, 1 gpt-5.6-luna call") and "about $0.043" in d
+               for d in est.detail), est.detail
 
 
 #: Run under the workers interpreter: the producer's grant for one class lesson, the job the orchestrator creates.
