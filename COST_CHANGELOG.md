@@ -2,13 +2,12 @@
 
 Per Tenet 7 (cost transparency): every change affecting per-unit cost is documented here.
 
-## 2026-12-14 — the writeup estimate holds whichever rate booked the writeups it is drawn from (`--writeup` ~$0.001-0.017 → ~$0.001-0.040)
+## 2026-12-14 — the writeup estimate's high end prices the output caps the request seam sends (`--writeup` ~$0.001-0.017 → ~$0.001-0.072)
 
 **Files:** `scripts/verification_flows.py`, `tests/test_verification_flows.py`, this entry.
-COST-NEUTRAL because only the printed estimate changes; no request a run sends changes. course-workers booked a gpt-4o
-token at a $0.25/M default until its pricing table carried gpt-4o (#105), and the backup does not record which rate
-booked each writeup, so the median booked $0.00836 is 3,344 to 33,440 tokens: the high end is now 33,440 at luna's
-$1.20/M output rate. **Pricing-page implication:** none.
+COST-NEUTRAL because only the printed estimate changes; no request a run sends changes. On gpt-5.6-luna research goes out
+at 8,000 then 16,000 output tokens and drafting at 12,000 then 24,000: the high end is those 60,000 at $1.20/M, output
+only. It covers the median booked writeup at either booking rate (3,344 to 33,440 tokens). **Pricing-page implication:** none.
 
 ## 2026-12-14 — the verification estimate's clip high end stops at the producer's per-job clip ceiling ($0)
 
