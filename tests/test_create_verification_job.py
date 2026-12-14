@@ -1925,6 +1925,21 @@ def test_a_run_that_makes_no_video_does_not_take_the_ending(harness):
     assert harness.calls() == []
 
 
+@pytest.mark.parametrize("makes_a_video", [
+    ("--short",),
+    ("--visuals",),
+    ("--visuals-auto", "--duration", "0.5"),
+    ("--motion-clips", "1"),
+], ids=["short", "visuals", "visuals-auto", "motion-clips"])
+def test_every_run_that_can_make_a_video_takes_the_ending(harness, workers_src, makes_a_video):
+    """The refusal above covers only the certain opt-out: each flag that can make a video keeps the ending, and its
+    body carries it, so a guard tightened past the opt-out goes red here instead of refusing a paid run."""
+    r = harness.run("--dry-run", *makes_a_video, "--end-cta", "like", env={"WORKERS_SRC": workers_src})
+    assert r.returncode == 0, (r.returncode, r.stderr)
+    assert json.loads(r.stdout)["end_cta"] == ["like"]
+    assert harness.calls() == []
+
+
 @pytest.mark.parametrize("mixed", ["all,comment", "all,all"])
 def test_all_stands_alone(harness, mixed):
     r = harness.run("--dry-run", "--visuals", "--end-cta", mixed, env={"KFU_WORKERS_REPO": "/nonexistent"})
@@ -1933,6 +1948,17 @@ def test_all_stands_alone(harness, mixed):
     assert "not all" not in r.stderr, r.stderr
 
 
+@pytest.mark.parametrize("duration", [None, "0.167"], ids=["default", "explicit-default"])
+def test_visuals_auto_at_the_ten_second_default_does_not_take_the_ending(harness, workers_src, duration):
+    """At the 10 s default a --visuals-auto job authors no blueprint and makes no video, so the ending is refused."""
+    args = ["--dry-run", "--visuals-auto", "--end-cta", "like"] + (["--duration", duration] if duration else [])
+    r = harness.run(*args, env={"WORKERS_SRC": workers_src})
+    assert r.returncode == 1 and "--end-cta with --visuals-auto needs a --duration above 0.167" in r.stderr, (
+        r.returncode, r.stderr)
+    assert harness.calls() == []
+
+
 def test_a_course_does_not_take_the_ending(harness, workers_src):
+    """The course door's own refusal, not the ending guard's: the guard refuses this run too."""
     r = harness.run("--course", "--dry-run", *OWNER, "--end-cta", "all", env={"WORKERS_SRC": workers_src})
-    assert r.returncode != 0 and "--end-cta" in r.stderr, (r.returncode, r.stderr)
+    assert r.returncode != 0 and "--course does not take --end-cta" in r.stderr, (r.returncode, r.stderr)

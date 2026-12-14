@@ -360,8 +360,17 @@ fi
 # Without --short, --visuals, --visuals-auto or --motion-clips the request opts out of visuals, and the visuals worker
 # returns before it closes any video on the ending: a paid run that cannot show what it asked for.
 if [[ -n "$END_CTA" && "$VISUALS" == "false" && "$SHORT" == "false" ]]; then
-  echo "--end-cta needs a run that makes a video (--short, --visuals, --visuals-auto or --motion-clips): this one opts" >&2
-  echo "out of visuals, so no video would close on the ending. Nothing was sent." >&2
+  echo "--end-cta needs a run that makes a video (--short, --visuals, --motion-clips, or --visuals-auto with a" >&2
+  echo "--duration above 0.167): this one opts out of visuals, so no video would close on the ending. Nothing was sent." >&2
+  exit 1
+fi
+# --visuals-auto alone sends neither visuals key, and at the 10 s default the job authors no blueprint, so the visuals
+# worker skips the video (see --visuals-auto above): the same paid run with no ending. Motion clips are a purchase the
+# api turns into wants_visuals, so they make a video at any duration.
+if [[ -n "$END_CTA" && "$VISUALS" == "auto" && "$MOTION_CLIPS" == "0" && "$SHORT" == "false" ]] &&
+   awk -v d="$DURATION" 'BEGIN { exit !(d + 0 <= 0.167) }'; then
+  echo "--end-cta with --visuals-auto needs a --duration above 0.167: at the 10 s default a --visuals-auto run makes" >&2
+  echo "no video, so none would close on the ending. Nothing was sent." >&2
   exit 1
 fi
 
@@ -503,8 +512,8 @@ if [[ "$DRY_RUN" != "true" && -z "${TEST_API_KEY:-}" ]]; then
     || { echo "TEST_API_KEY not in env and Secret Manager fetch failed" >&2; exit 1; }
 fi
 
-# Born-short routing is a QUERY PARAM (crud.py: `?short_video=true`, P0d). duration<=2
-# required (short_hint = short_video AND duration_min<=2), else the hint is ignored.
+# Born-short routing is a QUERY PARAM (crud.py: `?short_video=true`, P0d). The api always honours it: a
+# duration above the 2-minute short band is clamped into it (podcast_services.resolve_short_video_hint).
 POST_URL="$API_BASE/v1/podcasts"
 [[ "$SHORT" == "true" ]] && POST_URL="${POST_URL}?short_video=true"
 # What the POST creates, the reply key that names it, and the route its status is read on.

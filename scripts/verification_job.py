@@ -166,7 +166,7 @@ END_CTA_PARTS = ("like", "subscribe", "share", "comment")
 def end_cta_parts(raw: str) -> List[str]:
     """``--end-cta``'s value as the request's ``end_cta`` list: comma-separated parts, or ``all``, in
     :data:`END_CTA_PARTS` order; ``[]`` for none. Raises ``argparse.ArgumentTypeError`` for a part the api does
-    not accept, so a typo is refused before anything is sent."""
+    not accept, or for ``all`` beside another part, so a typo is refused before anything is sent."""
     asked = [p.strip().lower() for p in str(raw or "").split(",") if p.strip()]
     if "all" in asked:
         if asked == ["all"]:
