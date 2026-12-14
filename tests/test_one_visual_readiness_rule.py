@@ -250,6 +250,23 @@ def test_a_lease_nobody_owns_is_not_work():
     assert r.stage_lease_expires_ms is None and not r.work_in_flight(_NOW)
 
 
+@pytest.mark.parametrize("leases, now, until", [
+    ({}, _NOW, None),
+    ({"visuals_stage_lease": {"owner": "p", "expires_at_ms": _NOW - 1}}, _NOW, None),
+    ({"visuals_stage_lease": {"owner": "p", "expires_at_ms": _NOW + 5},
+      "video_assembly_lease": {"owner": "p", "expires_at_ms": _NOW - 1}}, _NOW, _NOW + 5),
+    ({"visuals_stage_lease": {"owner": "p", "expires_at_ms": _NOW + 5},
+      "video_assembly_lease": {"owner": "p", "expires_at_ms": _NOW + 9}}, _NOW, _NOW + 9),
+    ({"video_assembly_lease": {"owner": "p", "expires_at_ms": _NOW - 1}}, None, _NOW - 1),
+], ids=["none", "expired", "stage-only-live", "latest-of-two", "no-clock"])
+def test_a_live_lease_says_when_it_ends_and_a_cleared_stamp_alone_says_nothing(leases, now, until):
+    """``live_lease_until_ms`` is the lease half of ``work_in_flight``: a cleared settle stamp is work in flight but
+    names no end, so a reader that must say when the work ends asks for the lease, not for work in flight."""
+    r = VisualReadiness.from_visual(_visual(status="done", clips_settled_at=None, **leases))
+    assert r.live_lease_until_ms(now) == until
+    assert r.work_in_flight(now)
+
+
 def test_the_stage_answer_is_not_the_count_answer_on_a_hot_swap_still_pending():
     """#175 round-6 design D3, decided in writing: `is_final` / `assert_visual_final` gate the STAGE. A hot-swap
     still rendering (the stage done, the ladder `rendering`) passes them, and a clip COUNT from that read is NOT
