@@ -479,15 +479,23 @@ def test_a_clip_on_a_larger_budget_than_the_quote_is_refused(cap, seconds):
 def test_the_grant_is_the_largest_over_every_owner_and_both_clip_routes():
     """:func:`producer_grant` asks the producer once per owner shape (each subscription it reads, each plan owner,
     premium on and off) and keeps the largest of each count. Fiction's clips are ``hero_budget``, non-fiction's the
-    purchase (``purchased_hero_budget``), and a purchase implies the visuals opt-in."""
+    purchase (``purchased_hero_budget``), and a purchase implies the visuals opt-in. The per-job clip ceiling is the
+    largest ``total_usd_cap()`` over the same shapes."""
     from types import SimpleNamespace
     seen: List[dict] = []
+
+    def hero_budget(clips, clip_usd, seconds, total_usd=None):
+        """``HeroBudget``'s fields and its ``total_usd_cap()``: ``max_total_usd`` when set, else clip price x count."""
+        def total_usd_cap():
+            return float(total_usd) if total_usd is not None else float(clip_usd) * int(clips)
+        return SimpleNamespace(max_hero_clips_per_job=clips, max_clip_usd=clip_usd, max_seconds=seconds,
+                               max_total_usd=total_usd, total_usd_cap=total_usd_cap)
 
     def policy_for_job(doc):
         seen.append(doc)
         plan = doc["subscription_tier"] == "studio" and doc["user_id"] != "test_user_e2e" and doc["allow_premium"]
-        fiction = SimpleNamespace(max_hero_clips_per_job=3 if plan else 1, max_clip_usd=0.65, max_seconds=6)
-        bought = SimpleNamespace(max_hero_clips_per_job=1, max_clip_usd=0.70, max_seconds=7)
+        fiction = hero_budget(3 if plan else 1, 0.65, 6, total_usd=1.50 if plan else None)
+        bought = hero_budget(1, 0.70, 7)
         return SimpleNamespace(allow_veo_hero=True, hero_budget=fiction, purchased_hero_budget=bought)
 
     def scene_budget_for(doc, policy, *, opted_in, born_short):
@@ -499,6 +507,8 @@ def test_the_grant_is_the_largest_over_every_owner_and_both_clip_routes():
     body = _purchase_body()
     g = verification_job.producer_grant(w, body, short=False)
     assert (g.stills, g.allow_paid, g.clips, g.clip_usd_cap, g.clip_seconds, g.owners) == (12, True, 3, 0.70, 7, 8)
+    # The plan's 3 clips are capped at $1.50, under 3 x $0.65: the ceiling is the set cap, not price x count.
+    assert g.clip_job_usd_cap == 1.50
     assert {(d["subscription_tier"], d["user_id"], d["allow_premium"]) for d in seen} == {
         (s, o, p) for s in ("creator", "studio") for o in verification_job.PLAN_OWNERS for p in (False, True)}
     assert all(d["visual_options"] == body["visual_options"] and d["wants_visuals"] is True for d in seen)
