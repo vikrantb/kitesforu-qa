@@ -1925,6 +1925,21 @@ def test_a_run_that_makes_no_video_does_not_take_the_ending(harness):
     assert harness.calls() == []
 
 
+@pytest.mark.parametrize("makes_a_video", [
+    ("--short",),
+    ("--visuals",),
+    ("--visuals-auto",),
+    ("--motion-clips", "1"),
+], ids=["short", "visuals", "visuals-auto", "motion-clips"])
+def test_every_run_that_can_make_a_video_takes_the_ending(harness, workers_src, makes_a_video):
+    """The refusal above covers only the certain opt-out: each flag that can make a video keeps the ending, and its
+    body carries it, so a guard tightened past the opt-out goes red here instead of refusing a paid run."""
+    r = harness.run("--dry-run", *makes_a_video, "--end-cta", "like", env={"WORKERS_SRC": workers_src})
+    assert r.returncode == 0, (r.returncode, r.stderr)
+    assert json.loads(r.stdout)["end_cta"] == ["like"]
+    assert harness.calls() == []
+
+
 @pytest.mark.parametrize("mixed", ["all,comment", "all,all"])
 def test_all_stands_alone(harness, mixed):
     r = harness.run("--dry-run", "--visuals", "--end-cta", mixed, env={"KFU_WORKERS_REPO": "/nonexistent"})
