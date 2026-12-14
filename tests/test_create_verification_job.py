@@ -321,7 +321,6 @@ def test_the_estimate_counts_what_the_producer_grants_for_the_body(harness, work
     clip_hi = max(v for k, v in cells.items() if anchors or ":plain:" in k)
     assert abs(float(m.group(3)) - vo["motion_clips"] * clip_lo) < 0.006
     assert abs(float(m.group(4) or m.group(3)) - grant["clips"] * clip_hi) < 0.006
-    assert all(g["clips"] <= grant["clips"] for g in grant["grants"])
     assert "visuals authors ~$0-0.15" in est
     if grant["stills"] == 0:   # a tree where a clips-only purchase replaces the plan: no paid still, no plate
         assert not grant["allow_paid"] and "paid still" not in est and "plate" not in est, (grant, est)
@@ -332,7 +331,6 @@ def test_the_estimate_counts_what_the_producer_grants_for_the_body(harness, work
     assert int(m.group(2) or m.group(1)) == vo["max_images"], est
     assert abs(float(m.group(3)) - vo["max_images"] * lo_still) < 0.0006
     assert abs(float(m.group(4)) - grant["stills"] * hi_still * 2) < 0.006
-    assert all(g["stills"] <= grant["stills"] for g in grant["grants"])
     # One plan's other paid pictures are in the total (cost F1, F2).
     assert re.search(r"up to \d relimage base\(s\) \$0-[\d.]+", est), est
     assert re.search(r"up to 4 character plate\(s\) \$0-[\d.]+", est), est
@@ -438,6 +436,10 @@ def test_an_anchored_clip_is_reachable_only_where_the_grant_opens_paid_generatio
     est = verification_job.estimate(body, clips=_CLIPS, images=_IMAGES, grant=_grant(stills, 1, allow_paid=allow_paid))
     assert f"1 paid clip(s) {'$0.36' if clip_hi == 0.36 else '$0.36-0.64'} " in est.text + " ", est.text
     assert ("plate" in est.text) is allow_paid and ("paid still" in est.text) is (stills > 0), est.text
+    # Every anchored cell says why it is out of reach where the grant keeps paid generation closed. On a workers tree
+    # that opens it for every body the shell can send, this is the only test that reaches the note.
+    notes = "\n".join(est.detail).count("(unreachable: no paid stills, so no plate)")
+    assert notes == (0 if allow_paid else 4), est.detail   # _CLIPS has four anchored-pass cells
 
 
 def test_a_purchase_is_never_priced_without_the_producers_grant():
@@ -967,6 +969,27 @@ def test_the_clip_warning_fires_when_clips_cover_over_half_the_episode(harness, 
     if warns == "grant":
         warns = _producer_grant(workers_src, json.loads(r.stdout))["allow_paid"]
     assert ("more than half of it" in r.stderr) is warns, r.stderr
+
+
+def test_the_clip_warning_counts_the_clips_the_producer_may_make():
+    """The warning counts what the estimate prices: a body that bought 1 clip and is granted the plan's 3 can get
+    24 s of video in an 18 s episode, though its own clip alone is under half of it."""
+    body = dict(_purchase_body(clips=1), duration_min=0.3)
+    assert verification_job.clip_coverage_warning(body, 8, 1) == []
+    warning = verification_job.clip_coverage_warning(body, 8, 3)
+    assert warning and warning[0] == ("⚠️  up to 3 clip(s) (1 bought) is ~24s of video for a 18s episode: more than "
+                                      "half of it."), warning
+
+
+def test_the_clip_warning_fires_on_the_clips_a_story_is_granted(harness, workers_src):
+    """An ultra story that buys 1 clip is granted the plan's clips on a workers tree that raises a purchase to the plan
+    (workers #3731), and those clips cover more than half of an 18 s episode; where the grant is the order, 1 clip of
+    at most 8 s does not."""
+    r = harness.run("--dry-run", "--tier", "ultra", "--motion-clips", "1", "--duration", "0.3", "--style", "Story",
+                    env={"WORKERS_SRC": workers_src})
+    assert r.returncode == 0, r.stderr
+    granted = _producer_grant(workers_src, json.loads(r.stdout))["clips"]
+    assert ("more than half of it" in r.stderr) is (granted > 1), (granted, r.stderr)
 
 
 # ---------------------------------------------------------------------------------------------

@@ -1011,7 +1011,7 @@ def check_stored(requested: Dict[str, Any], snapshot: Dict[str, Any]) -> List[st
 # /status fields for the wait loop
 # ---------------------------------------------------------------------------------------------
 
-def clip_coverage_warning(body: Dict[str, Any], clip_seconds: int) -> List[str]:
+def clip_coverage_warning(body: Dict[str, Any], clip_seconds: int, clips: int) -> List[str]:
     """Warn when the purchased clips would cover more than HALF the episode.
 
     The old predicate fired only when the clips were LONGER than the episode, so
@@ -1019,14 +1019,16 @@ def clip_coverage_warning(body: Dict[str, Any], clip_seconds: int) -> List[str]:
     advice it would have printed ("a paid-video T4 wants at least ~2.0 min") never reached the
     cheapest wrong invocation (#175 round-2 design D7, latency NIT). ``clip_seconds`` is the longest clip a
     reachable quoted cell buys (``ClipQuote.longest_seconds``), not the budget's own length: a Veo reference
-    clip is 8 s on a 6 s budget (workers #3280 round-1 design D6)."""
-    clips = ordered_clips(body)
+    clip is 8 s on a 6 s budget (workers #3280 round-1 design D6). ``clips`` is the count the estimate prices
+    (``counts_to_price``): the producer may make more clips than the body bought, and those cover the episode too."""
+    bought = ordered_clips(body)
     episode_s = float(body.get("duration_min") or 0) * 60
     video_s = clips * clip_seconds
     if clips <= 0 or video_s * 2 <= episode_s:
         return []
+    count = f"{clips} clip(s)" if clips == bought else f"up to {clips} clip(s) ({bought} bought)"
     return [
-        f"⚠️  {clips} clip(s) is ~{video_s}s of video for a {episode_s:.0f}s episode: more than half of it.",
+        f"⚠️  {count} is ~{video_s}s of video for a {episode_s:.0f}s episode: more than half of it.",
         "    A short episode has too few beats for the hero ranker to choose among, and a 10 s run usually",
         "    authors no blueprint (job 9725a85c; 4 of 194 low 10 s jobs in the 2026-10-10 census did).",
         "    A paid-video T4 wants ~1-2 min: raise --duration.",
@@ -1117,7 +1119,8 @@ def _plan(args: argparse.Namespace) -> Dict[str, Any]:
     detail = list(est.detail)
     if detail and args.catalog_label:
         detail.insert(0, f"priced from {args.catalog_label}")
-    warn = (clip_coverage_warning(sent, clip_quote.longest_seconds(anchors_possible=counts_to_price(sent, grant)[2]))
+    _stills, clips_priced, anchors_possible = counts_to_price(sent, grant)
+    warn = (clip_coverage_warning(sent, clip_quote.longest_seconds(anchors_possible=anchors_possible), clips_priced)
             if clip_quote else [])
     return {"payload": payload, "est": est.text, "est_low": est.low, "est_high": est.high,
             "est_detail": detail, "needs_ack": needs_ack, "ack_reason": reason, "warnings": warn}
