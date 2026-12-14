@@ -505,13 +505,18 @@ class ProducerGrant:
     clip_usd_cap: float    # the dearest per-clip cap on those budgets
     clip_seconds: int      # the longest per-clip length on those budgets
     owners: int = 0        # how many owner shapes were asked
+    #: The largest per-job clip ceiling on those budgets (``HeroBudget.total_usd_cap()``): the producer refuses a clip
+    #: that would take the job past it (``hero_clip_choice.hero_clip_gate``, gate ``job_cap``). None: not read.
+    clip_job_usd_cap: Optional[float] = None
 
     def detail(self, body: Dict[str, Any]) -> str:
         return (f"grant: kitesforu-workers policy_for_job + scene_budget_for on the job the api writes for this body, "
                 f"the largest over {self.owners} owner shapes (each subscription, the key's identity and a real "
                 f"account, premium on and off): {self.stills} paid still(s) ({ordered_stills(body)} bought), paid "
                 f"generation {'open' if self.allow_paid else 'closed'}; {self.clips} clip(s) "
-                f"({ordered_clips(body)} bought): hero_budget on fiction, purchased_hero_budget on non-fiction")
+                f"({ordered_clips(body)} bought): hero_budget on fiction, purchased_hero_budget on non-fiction"
+                + ("" if self.clip_job_usd_cap is None else
+                   f", at most ${self.clip_job_usd_cap:.2f} a job on clips (HeroBudget.total_usd_cap)"))
 
 
 def counts_to_price(body: Dict[str, Any], grant: Optional[ProducerGrant]) -> Tuple[int, int, bool]:
@@ -594,9 +599,13 @@ def estimate(body: Dict[str, Any], *, clips: Optional[ClipQuote] = None,
                 f"the producer may buy a clip on a larger budget (cap ${grant.clip_usd_cap:.2f}, "
                 f"{grant.clip_seconds}s) than the one quoted (cap ${clips.cap_usd:.2f}, {clips.budget_seconds}s): "
                 "the quote would under-price it")
-        # The low end prices the clips bought, the high end every clip the producer may grant (a ceiling).
+        # The low end prices the clips bought, the high end every clip the producer may grant (a ceiling), but no
+        # more than the producer lets one job spend on clips, and never less than the clips bought.
         bought = ordered_clips(body)
-        lo, hi = bought * clips.serving_low(anchors_possible=anchors), n_clips * clips.high(anchors_possible=anchors)
+        dearest = clips.high(anchors_possible=anchors)
+        lo, hi = bought * clips.serving_low(anchors_possible=anchors), n_clips * dearest
+        if grant is not None and grant.clip_job_usd_cap is not None:
+            hi = max(bought * dearest, min(hi, grant.clip_job_usd_cap))
         count = f"{n_clips} paid clip(s)" if n_clips == bought else f"up to {n_clips} paid clip(s) ({bought} bought)"
         terms.append((lo, hi, f"{count} {_span(lo, hi)}"))
         detail += clips.detail(anchors_possible=anchors)
@@ -946,7 +955,7 @@ def producer_grant(w: Dict[str, Any], body: Dict[str, Any], *, short: bool) -> P
     :data:`PLAN_OWNERS`, premium on and off). Some of those shapes are ones the api never writes (it drops a free
     subscription's purchase), which can only raise the maximum, never lower it. SELECTION ONLY: pure functions."""
     stills = clips = seconds = asked = 0
-    allow_paid, cap = False, 0.0
+    allow_paid, cap, job_cap = False, 0.0, 0.0
     for subscription in sorted(w["subscriptions"]):
         for owner in PLAN_OWNERS:
             for allow_premium in (False, True):
@@ -968,8 +977,9 @@ def producer_grant(w: Dict[str, Any], body: Dict[str, Any], *, short: bool) -> P
                     clips = max(clips, int(hero.max_hero_clips_per_job))
                     cap = max(cap, float(hero.max_clip_usd))
                     seconds = max(seconds, int(hero.max_seconds))
+                    job_cap = max(job_cap, float(hero.total_usd_cap()))
     return ProducerGrant(stills=stills, allow_paid=allow_paid, clips=clips, clip_usd_cap=cap, clip_seconds=seconds,
-                         owners=asked)
+                         owners=asked, clip_job_usd_cap=job_cap if clips else None)
 
 
 # ---------------------------------------------------------------------------------------------
