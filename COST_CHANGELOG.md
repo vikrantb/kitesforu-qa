@@ -5,7 +5,7 @@ Per Tenet 7 (cost transparency): every change affecting per-unit cost is documen
 ## 2026-12-13 — the class and writeup estimates price gpt-5.6-luna, the model course-workers now sends (`--class` ~$0.55-6.42 → ~$0.49-6.34, `--writeup` ~$0.008-0.14 → ~$0.001-0.017; what a run buys is unchanged)
 
 **Files:** `scripts/verification_flows.py`, `tests/test_verification_flows.py`, this entry.
-An estimate change: no request a run sends changes. kitesforu-course-workers main moved the class syllabus, quiz,
+COST-NEUTRAL because it changes only the printed estimate: no request a run sends changes. kitesforu-course-workers main moved the class syllabus, quiz,
 writeup research and writeup generate defaults from gpt-4o to gpt-5.6-luna; no class or writeup service sets
 `LLM_MODEL`, and luna leads each call's failover chain. Priced at gpt-4o, the class estimate OVERSTATED what that code
 bills: the syllabus and 4 quiz calls go from ~$0.060-0.22 to ~$0.005-0.15 (low: the backup's gpt-4o medians at the
