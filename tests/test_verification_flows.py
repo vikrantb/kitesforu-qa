@@ -661,18 +661,26 @@ def test_the_class_estimate_follows_its_lessons_and_their_length():
 
 
 def test_a_writeup_is_priced_from_the_booked_writeups_and_names_the_cover():
-    """The booked gpt-4o writeups' tokens on gpt-5.6-luna: from the median booked writeup's, every token at luna's
-    input rate, to the measured planner-v2 writeup's, every token at its output rate."""
-    # Booked at gpt-4o's $2.50 input rate, $0.00836 is 3,344 tokens and $0.036 is 14,400. At luna's rates:
-    # 3,344 x $0.20/1M = $0.00067 and 14,400 x $1.20/1M = $0.01728 (gpt-4o's figures were $0.008 and $0.144).
+    """The booked gpt-4o writeups' tokens on gpt-5.6-luna: from the median booked writeup's fewest tokens, every one at
+    luna's input rate, to the larger of its most tokens and the measured planner-v2 writeup's, every one at its output
+    rate. A booked dollar holds 10x the tokens at the $0.25 default course-workers booked gpt-4o at before its table had
+    the row, and the backup does not say which rate booked each writeup."""
+    # $0.00836 is 3,344 tokens at gpt-4o's $2.50 input rate and 33,440 at the $0.25 default; $0.036 (planner-v2,
+    # measured after the row existed) is 14,400. At luna's rates: 3,344 x $0.20/1M = $0.00067 and
+    # max(33,440, 14,400) x $1.20/1M = $0.040128.
     # The craft pass at its caps: (12,000 + 24,000) x $1.20/1M = $0.0432.
     est = verification_flows.writeup_estimate(json.loads(EXPECTED_WRITEUP_BODY))
     assert est.low is None and est.high is None, est
-    assert est.text == ("unknown = ~$0.001-0.017 priced: research (1 LLM call) + generate (1 format(s): linkedin_post) "
+    assert est.text == ("unknown = ~$0.001-0.040 priced: research (1 LLM call) + generate (1 format(s): linkedin_post) "
                         "at medium + NOT PRICED: the cover's 1 concept call and up to 4 vision checks (gpt-4.1-mini), "
-                        "the craft pass, and gpt-5.6-luna's reasoning tokens")
-    assert any(d.startswith("research + generate: gpt-5.6-luna, ") and "3,344 tokens, every token at the input rate" in d
-               and "14,400 tokens, every token at the output rate" in d for d in est.detail), est.detail
+                        "the craft pass, a failover attempt, the resend after an empty answer, and gpt-5.6-luna's "
+                        "reasoning tokens")
+    assert any(d.startswith("research + generate: gpt-5.6-luna, ") and "is 3,344 to 33,440 tokens" in d
+               and "The low end is 3,344 tokens, every token at the input rate" in d
+               and "planner-v2 writeup's 14,400" in d and "33,440 tokens, every token at the output rate" in d
+               for d in est.detail), est.detail
+    assert any(d.startswith("not priced: a failover attempt") and "sends the prompt again" in d
+               for d in est.detail), est.detail
     assert any(d.startswith("not priced: gpt-5.6-luna's reasoning tokens") for d in est.detail), est.detail
     assert any(d.startswith("not priced: the cover") for d in est.detail), est.detail
     assert any(d.startswith("not priced: the single-shot arm's craft pass, 1 gpt-5.6-luna call") and "about $0.043" in d

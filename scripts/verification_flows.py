@@ -276,11 +276,17 @@ CRAFT_PASS_SENT_CAPS = (12000, 24000)
 #: of them: it was booked by none of those writeups.
 WRITEUP_BOOKED_MEDIAN_USD = 0.00836
 WRITEUP_PLANNER_V2_BOOKED_USD = 0.0360
+#: The input rate course-workers booked a gpt-4o token at before its pricing table carried gpt-4o: the $0.25 per 1M
+#: default ``pricing.get_llm_cost`` gave a model the table lacked (kitesforu-course-workers #105 added the row). The
+#: backup does not record which rate booked each writeup, so a booked figure is between the tokens at the two rates.
+#: The planner-v2 writeup was measured after the row existed.
+MEASURED_ON_DEFAULT_USD_IN_PER_MILLION = 0.25
 
 
-def booked_tokens(booked_usd: float) -> int:
-    """The tokens a writeup booked at ``booked_usd``: every one was booked at :data:`MEASURED_ON`'s input rate."""
-    return round(booked_usd * 1_000_000 / MEASURED_ON.usd_in_per_million)
+def booked_tokens(booked_usd: float, *, usd_in_per_million: float = MEASURED_ON.usd_in_per_million) -> int:
+    """The tokens a writeup booked at ``booked_usd`` holds when every token was booked at ``usd_in_per_million``:
+    :data:`MEASURED_ON`'s input rate unless given."""
+    return round(booked_usd * 1_000_000 / usd_in_per_million)
 
 
 def build_writeup_body(*, topic: str) -> Dict[str, Any]:
@@ -290,25 +296,34 @@ def build_writeup_body(*, topic: str) -> Dict[str, Any]:
 
 def writeup_estimate(body: Dict[str, Any]) -> vj.Estimate:
     """Research and one format's generate, from the booked writeups' tokens at :data:`WRITEUP_CALL_RATES`: the median
-    booked writeup's all at the input rate, up to the planner-v2 writeup's all at the output rate. The model's
-    reasoning tokens, the cover's calls and the craft pass are NOT priced, and say so."""
+    booked writeup's fewest tokens all at the input rate, up to the larger of its most tokens and the planner-v2
+    writeup's, all at the output rate. The model's reasoning tokens, a failover attempt, the resend after an empty
+    answer, the cover's calls and the craft pass are NOT priced, and say so."""
     formats = list(body.get("formats_requested") or [])
     rates = WRITEUP_CALL_RATES
-    tokens_lo, tokens_hi = booked_tokens(WRITEUP_BOOKED_MEDIAN_USD), booked_tokens(WRITEUP_PLANNER_V2_BOOKED_USD)
+    median_fewest = booked_tokens(WRITEUP_BOOKED_MEDIAN_USD)
+    median_most = booked_tokens(WRITEUP_BOOKED_MEDIAN_USD, usd_in_per_million=MEASURED_ON_DEFAULT_USD_IN_PER_MILLION)
+    planner_v2 = booked_tokens(WRITEUP_PLANNER_V2_BOOKED_USD)
+    tokens_lo, tokens_hi = median_fewest, max(median_most, planner_v2)
     lo, hi = rates.usd(tokens_lo, 0), rates.usd(0, tokens_hi)
     text = (f"unknown = ~{vj._span(lo, hi)} priced: research (1 LLM call) + generate ({len(formats)} format(s): "
-            f"{', '.join(formats)}) at {WRITEUP_TIER} + NOT PRICED: {COVER_CALLS}, the craft pass, and "
-            f"{rates.model}'s reasoning tokens")
+            f"{', '.join(formats)}) at {WRITEUP_TIER} + NOT PRICED: {COVER_CALLS}, the craft pass, a failover "
+            f"attempt, the resend after an empty answer, and {rates.model}'s reasoning tokens")
     detail = [
         f"tier: the writeup door stores none, so its stages run at {WRITEUP_TIER}",
         f"research + generate: {rates.model}, each stage's default model and the head of its failover chain, at "
         f"${rates.usd_in_per_million:.2f} in and ${rates.usd_out_per_million:.2f} out per 1M tokens, on the tokens of "
-        f"{MEASURED_ON.model} writeups, every one booked at {MEASURED_ON.model}'s input rate. The low end is the "
-        f"median booked cost of the 47 writeups in the private backup of the writeups deleted on 2026-11-08 that "
-        f"record one (max $0.036), {tokens_lo:,} tokens, every token at the input rate. The high end is the one "
-        f"MEASURED planner-v2 writeup (kitesforu-course-workers COST_CHANGELOG 2026-07-27: a medium blog_post of 1500 "
-        f"words, {vj._usd(WRITEUP_PLANNER_V2_BOOKED_USD)} booked, $0.0139 on the single-shot arm), {tokens_hi:,} "
-        f"tokens, every token at the output rate. This format targets 250 words",
+        f"{MEASURED_ON.model} writeups, every token booked at an input rate: {MEASURED_ON.model}'s "
+        f"${MEASURED_ON.usd_in_per_million:.2f}, or the ${MEASURED_ON_DEFAULT_USD_IN_PER_MILLION:.2f} default before "
+        f"course-workers' pricing table carried {MEASURED_ON.model}, and the backup does not say which. The median "
+        f"booked cost of the 47 writeups in the private backup of the writeups deleted on 2026-11-08 that record one "
+        f"(max $0.036) is {median_fewest:,} to {median_most:,} tokens. The low end is {tokens_lo:,} tokens, every token "
+        f"at the input rate. The high end is the larger of {median_most:,} and the one MEASURED planner-v2 writeup's "
+        f"{planner_v2:,} (kitesforu-course-workers COST_CHANGELOG 2026-07-27: a medium blog_post of 1500 words, "
+        f"{vj._usd(WRITEUP_PLANNER_V2_BOOKED_USD)} booked, $0.0139 on the single-shot arm), {tokens_hi:,} tokens, every "
+        f"token at the output rate. This format targets 250 words",
+        "not priced: a failover attempt, when a stage's reply fails its JSON check and the next provider in the chain "
+        "is asked, and the second request after an empty answer, which sends the prompt again",
         f"not priced: {rates.model}'s reasoning tokens, billed as output, which those {MEASURED_ON.model} writeups "
         "had none of",
         COVER_DETAIL,
