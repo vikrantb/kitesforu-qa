@@ -2,6 +2,20 @@
 
 Per Tenet 7 (cost transparency): every change affecting per-unit cost is documented here.
 
+## 2026-12-13 — the class and writeup estimates price gpt-5.6-luna, the model course-workers now sends (`--class` ~$0.55-6.42 → ~$0.49-6.34, `--writeup` ~$0.008-0.14 → ~$0.001-0.017; what a run buys is unchanged)
+
+**Files:** `scripts/verification_flows.py`, `tests/test_verification_flows.py`, this entry.
+An estimate change: no request a run sends changes. kitesforu-course-workers main moved the class syllabus, quiz,
+writeup research and writeup generate defaults from gpt-4o to gpt-5.6-luna; no class or writeup service sets
+`LLM_MODEL`, and luna leads each call's failover chain. Priced at gpt-4o, the estimates OVERSTATED what that code bills:
+the syllabus and 4 quiz calls go from ~$0.060-0.22 to ~$0.005-0.15 (low: the backup's gpt-4o medians at the least
+their tokens cost on luna, 0.08x; high: each call's two requests at the 8,000 and 16,000 output caps the request seam
+sends luna, the retry after an empty answer included), and a writeup from ~$0.008-0.14 to ~$0.001-0.017 (the booked
+gpt-4o writeups' 3,344 to 14,400 tokens at luna's $0.20 input and $1.20 output rates). The writeup estimate now names
+luna's reasoning tokens as not priced. Both arms are `plan` from qa 92b44db and from this change on one
+kitesforu-workers b12714c5f tree. It prices course-workers main, not an older image a service may still serve.
+**Pricing-page implication:** none.
+
 ## 2026-11-22 — the acceptance gate holds a video to its ask and reads cut text, one-sided bands and faint end crops ($0)
 
 **Files:** `scripts/acceptance_gate.py`, `src/kitesforu_qa/edge_band.py`, `src/kitesforu_qa/faint_edge_cut.py`,
