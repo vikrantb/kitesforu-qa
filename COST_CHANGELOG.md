@@ -2,6 +2,16 @@
 
 Per Tenet 7 (cost transparency): every change affecting per-unit cost is documented here.
 
+## 2026-12-14 — the verification estimate's clip high end stops at the producer's per-job clip ceiling ($0)
+
+**Files:** `scripts/verification_job.py`, `tests/test_create_verification_job.py`, this entry.
+COST-NEUTRAL because only the printed estimate changes: no provider call, no job, and the body sent is unchanged. The
+producer refuses a clip past `HeroBudget.total_usd_cap()`, so a grant above the order now prices its clips up to that
+ceiling, never below the clips bought: on workers 33f6397f0, `--tier high --motion-clips 1` at 5 min ~$1.37-8.23 →
+~$1.37-6.96 (clips $0.36-1.92 → $0.36-0.65), at 3 min ~$7.59 → ~$6.96; ultra, 2 clips, 1 min, clips $0.72-1.92 → $0.72-1.30.
+4 bodies with no raised grant are unchanged (`create_verification_job.sh --dry-run`, both arms, `measure.sh`).
+**Pricing-page implication:** none.
+
 ## 2026-12-13 — the class and writeup estimates price gpt-5.6-luna, the model course-workers now sends (`--class` ~$0.55-6.42 → ~$0.49-6.34, `--writeup` ~$0.008-0.14 → ~$0.001-0.017; what a run buys is unchanged)
 
 **Files:** `scripts/verification_flows.py`, `tests/test_verification_flows.py`, this entry.
