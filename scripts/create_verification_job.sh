@@ -360,8 +360,17 @@ fi
 # Without --short, --visuals, --visuals-auto or --motion-clips the request opts out of visuals, and the visuals worker
 # returns before it closes any video on the ending: a paid run that cannot show what it asked for.
 if [[ -n "$END_CTA" && "$VISUALS" == "false" && "$SHORT" == "false" ]]; then
-  echo "--end-cta needs a run that makes a video (--short, --visuals, --visuals-auto or --motion-clips): this one opts" >&2
-  echo "out of visuals, so no video would close on the ending. Nothing was sent." >&2
+  echo "--end-cta needs a run that makes a video (--short, --visuals, --motion-clips, or --visuals-auto with a" >&2
+  echo "--duration above 0.167): this one opts out of visuals, so no video would close on the ending. Nothing was sent." >&2
+  exit 1
+fi
+# --visuals-auto alone sends neither visuals key, and at the 10 s default the job authors no blueprint, so the visuals
+# worker skips the video (see --visuals-auto above): the same paid run with no ending. Motion clips are a purchase the
+# api turns into wants_visuals, so they make a video at any duration.
+if [[ -n "$END_CTA" && "$VISUALS" == "auto" && "$MOTION_CLIPS" == "0" && "$SHORT" == "false" ]] &&
+   awk -v d="$DURATION" 'BEGIN { exit !(d + 0 <= 0.167) }'; then
+  echo "--end-cta with --visuals-auto needs a --duration above 0.167: at the 10 s default a --visuals-auto run makes" >&2
+  echo "no video, so none would close on the ending. Nothing was sent." >&2
   exit 1
 fi
 
