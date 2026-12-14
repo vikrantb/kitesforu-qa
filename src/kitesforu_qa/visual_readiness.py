@@ -238,16 +238,18 @@ class VisualReadiness:
             out.append(f"{self.empty_asset_uris} clip(s) with an empty asset_uri")
         return out
 
+    def live_lease_until_ms(self, now_ms: Optional[int]) -> Optional[int]:
+        """When the last stage or assembly lease that is owned and unexpired at ``now_ms`` ends, or ``None`` when
+        no lease is live. Without a clock (``now_ms=None``), any owned lease counts as live: the direction that
+        keeps waiting."""
+        live = [e for e in (self.stage_lease_expires_ms, self.assembly_lease_expires_ms)
+                if e is not None and (now_ms is None or e > now_ms)]
+        return max(live) if live else None
+
     def work_in_flight(self, now_ms: Optional[int]) -> bool:
         """A pass is visibly working on this compartment: the settle stamp is cleared (a pass is mid-write), or
-        a stage or assembly lease is owned and unexpired at ``now_ms``. Without a clock (``now_ms=None``), any
-        owned lease counts as live: the direction that keeps waiting."""
-        if self.settle_stamp == STAMP_IN_FLIGHT:
-            return True
-        for expires in (self.stage_lease_expires_ms, self.assembly_lease_expires_ms):
-            if expires is not None and (now_ms is None or expires > now_ms):
-                return True
-        return False
+        a lease is live (:meth:`live_lease_until_ms`)."""
+        return self.settle_stamp == STAMP_IN_FLIGHT or self.live_lease_until_ms(now_ms) is not None
 
     def video_phase(self, *, expected: bool, no_video_reasons: AbstractSet[str] = frozenset(),
                     now_ms: Optional[int] = None) -> tuple[str, str]:

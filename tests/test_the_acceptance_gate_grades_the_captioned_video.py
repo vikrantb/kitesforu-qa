@@ -225,6 +225,32 @@ def test_a_lease_nobody_holds_live_leaves_the_copy_missing(gate, monkeypatch, tm
     assert "pending_until_ms" not in out["surfaces"]["captioned"]
 
 
+@pytest.mark.parametrize("extra", [
+    {"clips_settled_at": None},  # a pass cleared the stamp and holds no lease (the stage claim fell open)
+    {"clips_settled_at": None, "visuals_stage_lease": _lease(1_000)},  # the pass that cleared it died
+    {"clips_settled_at": ""},
+], ids=["stamp-cleared-no-lease", "stamp-cleared-lease-expired", "stamp-empty"])
+def test_a_cleared_settle_stamp_with_no_live_lease_leaves_the_copy_missing(gate, monkeypatch, tmp_path, videos,
+                                                                          extra):
+    """NOT YET needs a live lease to say when the copy is due. A cleared settle stamp is work in flight to the wait,
+    but with no live lease there is no end to report: the copy is missing, and the gate still writes its report."""
+    doc = _doc(video_url=_WATCH, captions_vtt=_VTT, **extra)
+    out, _ = _run(gate, monkeypatch, tmp_path, doc, {_WATCH: videos["clean"]})
+    assert [i["msg"][:23] for i in out["issues"]] == ["CAPTIONED VIDEO MISSING"], out["issues"]
+    assert "pending_until_ms" not in out["surfaces"]["captioned"] and out["verdict"] == "REVIEW"
+
+
+def test_a_live_stage_lease_alone_is_not_yet_until_it_ends(gate, monkeypatch, tmp_path, videos):
+    """A re-render over a delivered video holds the stage lease for its whole render, with no assembly lease."""
+    now = int(time.time() * 1000)
+    stage_until = now + 300_000
+    doc = _doc(video_url=_WATCH, captions_vtt=_VTT, visuals_stage_lease=_lease(stage_until),
+               video_assembly_lease=_lease(now - 1_000))
+    out, _ = _run(gate, monkeypatch, tmp_path, doc, {_WATCH: videos["clean"]})
+    assert out["surfaces"]["captioned"]["pending_until_ms"] == stage_until, out["surfaces"]["captioned"]
+    assert out["issues"][0]["msg"].startswith("CAPTIONED VIDEO NOT YET"), out["issues"]
+
+
 def test_no_captioned_video_and_no_burn_is_absent_not_a_defect(gate, monkeypatch, tmp_path, videos):
     """CONTROL for the MAJOR above: nothing on the doc says a burn ran, so there is nothing missing to report."""
     out, fetched = _run(gate, monkeypatch, tmp_path, _doc(video_url=_WATCH), {_WATCH: videos["clean"]})

@@ -815,9 +815,8 @@ def _missing_captioned(vis: dict[str, Any], readiness: VisualReadiness, *, now_m
     if not why:
         return {"url": "", "source": "", "verdict": "ABSENT", "issues": [],
                 "why": "no captioned MP4, and nothing on the doc says a caption burn ran"}
-    if readiness.work_in_flight(now_ms):
-        until_ms = max(e for e in (readiness.stage_lease_expires_ms, readiness.assembly_lease_expires_ms)
-                       if e is not None and e > now_ms)
+    until_ms = readiness.live_lease_until_ms(now_ms)
+    if until_ms is not None:
         until = time.strftime("%H:%M:%SZ", time.gmtime(until_ms / 1000))
         issues = [{"sev": "MAJOR", "surface": CAPTIONED, "msg": (
             f"CAPTIONED VIDEO NOT YET: caption burning is on ({why}) and no captioned MP4 has landed, but this job's "

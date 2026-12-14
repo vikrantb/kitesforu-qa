@@ -260,11 +260,14 @@ for sub in ("enthu", "pro", "pro_plus", "ultimate"):
             p = policy_for_job(doc)
             b = scene_budget_for(doc, p, opted_in=job_opted_in(doc), born_short=short)
             bought = getattr(p, "purchased_hero_budget", None)
-            clips = max(p.hero_budget.max_hero_clips_per_job, bought.max_hero_clips_per_job if bought else 0)
+            heroes = [h for h in (p.hero_budget, bought) if h is not None and h.max_hero_clips_per_job > 0]
+            clips = max([h.max_hero_clips_per_job for h in heroes] or [0])
+            job_usd = max([h.total_usd_cap() for h in heroes] or [0.0])
             grants.append({"stills": b.granted, "allow_paid": b.allow_paid, "clips": clips if p.allow_veo_hero else 0,
-                           "owner": owner, "sub": sub})
+                           "clip_job_usd": job_usd if p.allow_veo_hero else 0.0, "owner": owner, "sub": sub})
 print(json.dumps({"stills": max(g["stills"] for g in grants), "allow_paid": any(g["allow_paid"] for g in grants),
-                  "clips": max(g["clips"] for g in grants), "grants": grants}))
+                  "clips": max(g["clips"] for g in grants), "clip_job_usd": max(g["clip_job_usd"] for g in grants),
+                  "grants": grants}))
 '''
 
 _GRANTS: Dict[str, dict] = {}
@@ -320,8 +323,10 @@ def test_the_estimate_counts_what_the_producer_grants_for_the_body(harness, work
     clip_lo = min(v for k, v in cells.items() if k.startswith("fal:") and (anchors or ":plain:" in k))
     clip_hi = max(v for k, v in cells.items() if anchors or ":plain:" in k)
     assert abs(float(m.group(3)) - vo["motion_clips"] * clip_lo) < 0.006
-    assert abs(float(m.group(4) or m.group(3)) - grant["clips"] * clip_hi) < 0.006
-    assert all(g["clips"] <= grant["clips"] for g in grant["grants"])
+    # The producer refuses a clip past its per-job clip ceiling, so the high end stops there, but never below the
+    # clips bought at the dearest cell (cost lens, #233's round).
+    clip_ceiling = max(vo["motion_clips"] * clip_hi, min(grant["clips"] * clip_hi, grant["clip_job_usd"]))
+    assert abs(float(m.group(4) or m.group(3)) - clip_ceiling) < 0.006, (grant, est)
     assert "visuals authors ~$0-0.15" in est
     if grant["stills"] == 0:   # a tree where a clips-only purchase replaces the plan: no paid still, no plate
         assert not grant["allow_paid"] and "paid still" not in est and "plate" not in est, (grant, est)
@@ -332,7 +337,6 @@ def test_the_estimate_counts_what_the_producer_grants_for_the_body(harness, work
     assert int(m.group(2) or m.group(1)) == vo["max_images"], est
     assert abs(float(m.group(3)) - vo["max_images"] * lo_still) < 0.0006
     assert abs(float(m.group(4)) - grant["stills"] * hi_still * 2) < 0.006
-    assert all(g["stills"] <= grant["stills"] for g in grant["grants"])
     # One plan's other paid pictures are in the total (cost F1, F2).
     assert re.search(r"up to \d relimage base\(s\) \$0-[\d.]+", est), est
     assert re.search(r"up to 4 character plate\(s\) \$0-[\d.]+", est), est
@@ -424,6 +428,20 @@ def test_the_low_end_prices_the_order_and_the_high_end_the_grant():
     assert any(d.startswith("grant: ") and "12 paid still(s) (4 bought)" in d for d in raised.detail), raised.detail
 
 
+@pytest.mark.parametrize("job_cap,clip_text", [
+    (5.00, "up to 3 paid clip(s) (1 bought) $0.36-1.92"),   # the ceiling is above every clip at the dearest cell
+    (0.65, "up to 3 paid clip(s) (1 bought) $0.36-0.65"),   # the producer stops the job's clips at $0.65
+    (0.30, "up to 3 paid clip(s) (1 bought) $0.36-0.64"),   # never below the clip bought, at the dearest cell
+])
+def test_the_clip_high_end_stops_at_the_producers_job_ceiling(job_cap, clip_text):
+    """The producer refuses a clip that would take the job past ``HeroBudget.total_usd_cap()`` (gate ``job_cap``), so
+    3 granted clips at the dearest $0.64 cell are a ceiling only up to it."""
+    grant = dataclasses.replace(_grant(12, 3), clip_job_usd_cap=job_cap)
+    est = verification_job.estimate(_purchase_body(), clips=_CLIPS, images=_IMAGES, grant=grant)
+    assert clip_text in est.text, est.text
+    assert any(f"at most ${job_cap:.2f} a job on clips" in d for d in est.detail), est.detail
+
+
 def test_a_grant_below_the_order_still_prices_the_order():
     """A producer flag this process reads differently from the serving worker (a short's Veo kill-switch) can grant
     nothing here; what the body bought is still priced."""
@@ -438,6 +456,10 @@ def test_an_anchored_clip_is_reachable_only_where_the_grant_opens_paid_generatio
     est = verification_job.estimate(body, clips=_CLIPS, images=_IMAGES, grant=_grant(stills, 1, allow_paid=allow_paid))
     assert f"1 paid clip(s) {'$0.36' if clip_hi == 0.36 else '$0.36-0.64'} " in est.text + " ", est.text
     assert ("plate" in est.text) is allow_paid and ("paid still" in est.text) is (stills > 0), est.text
+    # Every anchored cell says why it is out of reach where the grant keeps paid generation closed. On a workers tree
+    # that opens it for every body the shell can send, this is the only test that reaches the note.
+    notes = "\n".join(est.detail).count("(unreachable: no paid stills, so no plate)")
+    assert notes == (0 if allow_paid else 4), est.detail   # _CLIPS has four anchored-pass cells
 
 
 def test_a_purchase_is_never_priced_without_the_producers_grant():
@@ -457,15 +479,23 @@ def test_a_clip_on_a_larger_budget_than_the_quote_is_refused(cap, seconds):
 def test_the_grant_is_the_largest_over_every_owner_and_both_clip_routes():
     """:func:`producer_grant` asks the producer once per owner shape (each subscription it reads, each plan owner,
     premium on and off) and keeps the largest of each count. Fiction's clips are ``hero_budget``, non-fiction's the
-    purchase (``purchased_hero_budget``), and a purchase implies the visuals opt-in."""
+    purchase (``purchased_hero_budget``), and a purchase implies the visuals opt-in. The per-job clip ceiling is the
+    largest ``total_usd_cap()`` over the same shapes."""
     from types import SimpleNamespace
     seen: List[dict] = []
+
+    def hero_budget(clips, clip_usd, seconds, total_usd=None):
+        """``HeroBudget``'s fields and its ``total_usd_cap()``: ``max_total_usd`` when set, else clip price x count."""
+        def total_usd_cap():
+            return float(total_usd) if total_usd is not None else float(clip_usd) * int(clips)
+        return SimpleNamespace(max_hero_clips_per_job=clips, max_clip_usd=clip_usd, max_seconds=seconds,
+                               max_total_usd=total_usd, total_usd_cap=total_usd_cap)
 
     def policy_for_job(doc):
         seen.append(doc)
         plan = doc["subscription_tier"] == "studio" and doc["user_id"] != "test_user_e2e" and doc["allow_premium"]
-        fiction = SimpleNamespace(max_hero_clips_per_job=3 if plan else 1, max_clip_usd=0.65, max_seconds=6)
-        bought = SimpleNamespace(max_hero_clips_per_job=1, max_clip_usd=0.70, max_seconds=7)
+        fiction = hero_budget(3 if plan else 1, 0.65, 6, total_usd=1.50 if plan else None)
+        bought = hero_budget(1, 0.70, 7)
         return SimpleNamespace(allow_veo_hero=True, hero_budget=fiction, purchased_hero_budget=bought)
 
     def scene_budget_for(doc, policy, *, opted_in, born_short):
@@ -477,6 +507,8 @@ def test_the_grant_is_the_largest_over_every_owner_and_both_clip_routes():
     body = _purchase_body()
     g = verification_job.producer_grant(w, body, short=False)
     assert (g.stills, g.allow_paid, g.clips, g.clip_usd_cap, g.clip_seconds, g.owners) == (12, True, 3, 0.70, 7, 8)
+    # The plan's 3 clips are capped at $1.50, under 3 x $0.65: the ceiling is the set cap, not price x count.
+    assert g.clip_job_usd_cap == 1.50
     assert {(d["subscription_tier"], d["user_id"], d["allow_premium"]) for d in seen} == {
         (s, o, p) for s in ("creator", "studio") for o in verification_job.PLAN_OWNERS for p in (False, True)}
     assert all(d["visual_options"] == body["visual_options"] and d["wants_visuals"] is True for d in seen)
@@ -967,6 +999,27 @@ def test_the_clip_warning_fires_when_clips_cover_over_half_the_episode(harness, 
     if warns == "grant":
         warns = _producer_grant(workers_src, json.loads(r.stdout))["allow_paid"]
     assert ("more than half of it" in r.stderr) is warns, r.stderr
+
+
+def test_the_clip_warning_counts_the_clips_the_producer_may_make():
+    """The warning counts what the estimate prices: a body that bought 1 clip and is granted the plan's 3 can get
+    24 s of video in an 18 s episode, though its own clip alone is under half of it."""
+    body = dict(_purchase_body(clips=1), duration_min=0.3)
+    assert verification_job.clip_coverage_warning(body, 8, 1) == []
+    warning = verification_job.clip_coverage_warning(body, 8, 3)
+    assert warning and warning[0] == ("⚠️  up to 3 clip(s) (1 bought) is ~24s of video for a 18s episode: more than "
+                                      "half of it."), warning
+
+
+def test_the_clip_warning_fires_on_the_clips_a_story_is_granted(harness, workers_src):
+    """An ultra story that buys 1 clip is granted the plan's clips on a workers tree that raises a purchase to the plan
+    (workers #3731), and those clips cover more than half of an 18 s episode; where the grant is the order, 1 clip of
+    at most 8 s does not."""
+    r = harness.run("--dry-run", "--tier", "ultra", "--motion-clips", "1", "--duration", "0.3", "--style", "Story",
+                    env={"WORKERS_SRC": workers_src})
+    assert r.returncode == 0, r.stderr
+    granted = _producer_grant(workers_src, json.loads(r.stdout))["clips"]
+    assert ("more than half of it" in r.stderr) is (granted > 1), (granted, r.stderr)
 
 
 # ---------------------------------------------------------------------------------------------
