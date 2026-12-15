@@ -85,6 +85,16 @@ DURATION_REQUEST_MIN_RATIO = 0.60
 # with high-arousal TTS tags. A small fraction is tolerated for sports (a touch of energy is fine).
 _EXCITED_TAGS = ("excited", "dramatic", "intense", "playful", "ecstatic", "frantic")
 EXCITED_TAG_MAX_FRACTION = 0.10      # fraction of dialogue items allowed to carry an excited tag
+# What a restrained piece may not be SENT (workers' voice_tag_budget, the rule the TTS adapters
+# apply): any emotion, laugh, sigh, fear or excitement tag, and any tag before a turn's first word.
+# A breath between sentences is the one tag it may carry. Read on the text each turn was actually
+# sent (tts_segment_logs[].text_sent): the script never carries the tags the voice passes add.
+_PERFORMANCE_TAG_WORDS = _EXCITED_TAGS + (
+    "surprised", "fearful", "scared", "laugh", "chuckl", "giggl", "sigh", "happy", "sad", "angry",
+    "disgusted", "whisper", "gasp", "cry", "sob",
+)
+_SENT_TAG_RE = re.compile(r"\[[^\[\]\n]*\]")
+_SENT_OPENING_TAG_RE = re.compile(r"^\s*\[[^\[\]\n]*\]")
 # TTS rate ceiling for analytical genres — anything above this is "cable-news acceleration".
 RATE_CAP = 1.05
 # Dramatic-pause ceiling (ms) for analytical genres — a long suspense beat doesn't belong in news.
@@ -528,8 +538,31 @@ def duration_vs_requested(art):
 # ── per-genre expression/rate/pause restraint (news / tech_review / sports) ──────────────────────
 
 
+def _sent_texts(art) -> list[str]:
+    """The text each turn was sent to its voice (``tts_segment_logs[].text_sent``, tags included)."""
+    return [str(r["text_sent"]) for r in art.tts_segment_logs
+            if isinstance(r, dict) and isinstance(r.get("text_sent"), str) and r["text_sent"].strip()]
+
+
+def _is_performed(sent: str) -> bool:
+    """A turn sent opening on a tag, or carrying an emotion/laugh/sigh/fear/excitement tag."""
+    if _SENT_OPENING_TAG_RE.match(sent):
+        return True
+    return any(w in tag.lower() for tag in _SENT_TAG_RE.findall(sent) for w in _PERFORMANCE_TAG_WORDS)
+
+
 def _check_restrained_tags(art):
-    """A restrained/analytical genre must not be performed with high-arousal TTS tags."""
+    """A restrained/analytical genre must not be performed with high-arousal TTS tags. Read on the
+    text the voice was sent when the job records it; a job that predates the record falls back to
+    the script's own tags and metadata."""
+    sent = _sent_texts(art)
+    if sent:
+        performed = sum(1 for t in sent if _is_performed(t))
+        frac = performed / len(sent)
+        ok = frac <= EXCITED_TAG_MAX_FRACTION
+        return (ok, 1.0 if ok else max(0.0, 1.0 - frac),
+                f"{performed}/{len(sent)} turn(s) sent with a performance tag or opening on a tag "
+                f"(text_sent; frac {frac:.0%}, max {EXCITED_TAG_MAX_FRACTION:.0%})")
     items = [d for d in art.dialogue if isinstance(d, dict)]
     tagged = [d for d in items if any(d.get(k) is not None for k in ("emotion", "expression", "tone"))
               or "[" in str(d.get("text") or "")]
