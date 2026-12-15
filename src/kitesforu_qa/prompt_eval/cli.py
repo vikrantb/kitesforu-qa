@@ -1,19 +1,34 @@
-"""The command line for the prompt eval harness: ``packets``, ``unblind`` and ``instruments``.
+"""The command line for the prompt eval harness: ``packets``, ``judge``, ``unblind`` and ``instruments``.
 
 Every command reads the private fixtures directory (``--fixtures``, default ``~/kfu-work/evals/prompt-eval-set``)
-and refuses one inside this public repo. Nothing here calls a model or a paid API.
+and refuses one inside this public repo. Only ``judge`` calls a model, and only for the openai and google families
+without ``--dry-run``; every other command costs $0.
 """
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 
+from ..model_replies import ModelCallError
 from .copied_phrases import DEFAULT_PHRASES_FILE, PhraseError, load_phrases
 from .fixtures import DEFAULT_FIXTURES, FixtureError, arm_names, open_arm, require_private
 from .instrument_controls import render_controls, run_controls
 from .instruments import measure_outputs, render_details, render_measurements, render_table
+from .judge_prices import PriceError, judge_prices
+from .judging import (
+    API_FAMILIES,
+    DEFAULT_MODELS,
+    JudgingError,
+    answer_packets,
+    family_lines,
+    pending_packets,
+    render_outcome,
+    render_plan,
+    write_briefs,
+)
 from .packets import FAMILIES, ROLES, BlindingError, build_run, write_run
 from .rows import DEFAULT_ROWS_FILE, RowError, load_rows, select_rows
 from .unblind import AnswerError, build_report, read_answers, render_report
@@ -45,6 +60,24 @@ def parser() -> argparse.ArgumentParser:
                          help="verdict (typical users) or defects (experts) (repeatable; default both)")
     packets.add_argument("--seed", type=int, default=0, help="the shuffle seed")
 
+    judge = sub.add_parser("judge", help="put a judging run's unanswered packets of one family before that "
+                           "family's judge: a model call (openai, google) or an in-session brief (anthropic)")
+    _common(judge)
+    judge.add_argument("--run", required=True, help="the judging run's name: <fixtures>/judging/<run>/")
+    judge.add_argument("--family", required=True, choices=FAMILIES, help="the judge model family to answer for")
+    judge.add_argument("--model", help="the judge model's catalog id (default: "
+                       + ", ".join(f"{f} {m}" for f, m in DEFAULT_MODELS.items()) + ")")
+    judge.add_argument("--dry-run", action="store_true", help="print the calls and the estimate; send nothing")
+    judge.add_argument("--emit-briefs", type=Path, metavar="DIR",
+                       help="anthropic only: write one self-contained brief per unanswered packet here (private), "
+                            "for an in-session agent")
+    judge.add_argument("--workers-repo", type=Path, default=os.environ.get("KFU_WORKERS_REPO") or None,
+                       help="the kitesforu-workers checkout whose origin/main prices the model (default "
+                            "$KFU_WORKERS_REPO)")
+    judge.add_argument("--price-in", type=float, help="input $ per 1M tokens, in place of the workers' price")
+    judge.add_argument("--price-out", type=float, help="output $ per 1M tokens, in place of the workers' price")
+    judge.add_argument("--parallel", type=int, default=4, help="calls in flight at once (default 4)")
+
     unblind = sub.add_parser("unblind", help="score a judging run's answers through its key")
     _common(unblind)
     unblind.add_argument("--run", required=True, help="the judging run's name: <fixtures>/judging/<run>/")
@@ -72,6 +105,30 @@ def _once_each(values: list[str]) -> list[str]:
     return list(dict.fromkeys(values))
 
 
+def _judge(fixtures: Path, args: argparse.Namespace) -> int:
+    run_dir = require_private(fixtures / "judging" / args.run, "judging run")
+    lines = family_lines(run_dir, args.family)
+    pending = pending_packets(run_dir, lines)
+    if args.family not in API_FAMILIES:
+        if args.emit_briefs is None:
+            raise JudgingError(f"the {args.family} family is not called through an API here: pass --emit-briefs DIR "
+                               f"and hand each brief to one in-session agent")
+        written = write_briefs(run_dir, pending, require_private(args.emit_briefs, "briefs directory"))
+        print(f"{len(lines)} {args.family} packet(s), {len(lines) - len(pending)} answered already; "
+              f"{len(written)} brief(s) in {args.emit_briefs}: hand each to one agent, never the key.")
+        return 0
+    if args.emit_briefs is not None:
+        raise JudgingError(f"--emit-briefs is for the anthropic family; {args.family} is called here")
+    model = args.model or DEFAULT_MODELS[args.family]
+    prices = judge_prices(model, workers_repo=args.workers_repo, price_in=args.price_in, price_out=args.price_out)
+    sys.stdout.write(render_plan(args.run, args.family, model, lines, pending, prices, dry_run=args.dry_run))
+    if args.dry_run:
+        return 0
+    asked = answer_packets(run_dir, args.family, model, pending, parallel=args.parallel)
+    sys.stdout.write(render_outcome(asked, prices))
+    return 0 if all(a.refusal is None for a in asked) else 1
+
+
 def main(argv: list[str] | None = None) -> int:
     args = parser().parse_args(argv)
     try:
@@ -86,6 +143,8 @@ def main(argv: list[str] | None = None) -> int:
             write_run(run, run_dir)
             print(f"{len(run.packets)} packets in {run_dir / 'packets'}; key in {run_dir / 'key.json'}; "
                   f"hand each judge one packet file, never the key.")
+        elif args.command == "judge":
+            return _judge(fixtures, args)
         elif args.command == "unblind":
             run_dir = require_private(fixtures / "judging" / args.run, "judging run")
             try:
@@ -113,7 +172,8 @@ def main(argv: list[str] | None = None) -> int:
             sys.stdout.write(render_table(report))
             if args.details:
                 sys.stdout.write(render_details(report))
-    except (RowError, FixtureError, BlindingError, AnswerError, PhraseError, FileNotFoundError) as exc:
+    except (RowError, FixtureError, BlindingError, AnswerError, PhraseError, JudgingError, PriceError,
+            ModelCallError, FileNotFoundError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
     return 0

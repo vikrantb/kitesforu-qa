@@ -54,10 +54,11 @@ def read_answers(answers_dir: Path) -> list[dict]:
 def _check_labels(packet_id: str, entries: object, labels: set[str]) -> dict[str, dict]:
     if not isinstance(entries, list) or not all(isinstance(e, dict) for e in entries):
         raise AnswerError(f"{packet_id}: per_output must be a list of objects")
-    by_label = {e.get("label"): e for e in entries}
+    # str(): a label a judge wrote as a list or an object is refused below as a wrong label, not a crash.
+    by_label = {str(e.get("label")): e for e in entries}
     if set(by_label) != labels or len(entries) != len(labels):
         raise AnswerError(f"{packet_id}: per_output must cover each label once: "
-                          f"got {sorted(map(str, by_label))}, want {sorted(labels)}")
+                          f"got {sorted(by_label)}, want {sorted(labels)}")
     return by_label
 
 
