@@ -1,11 +1,12 @@
 """Puts each unanswered packet of a judging run before a judge of the packet's family: a model call, or a brief.
 
 A judge model is sent two texts and nothing else: its persona file (``hero_users/personas/*.yaml`` in this checkout,
-found by its ``name:``) as the system text, and its packet file exactly as written. A reply is written to
-``answers/<packet_id>.json`` only when ``unblind`` would accept it for that packet; a refused reply or a failed call
-is asked once more, then the packet is counted unanswered and nothing is written. An answer already on disk is never
-asked again. The anthropic family is not called through an API here: :func:`write_briefs` writes one self-contained
-brief per unanswered packet, for an in-session agent.
+found by its ``name:``) as the system text, and its packet file exactly as written. A restatement labeller is not a
+persona: its system text is :data:`.restatement.LABELLER_ROLE`, and the definition it applies is in its packet. A
+reply is written to ``answers/<packet_id>.json`` only when ``unblind`` would accept it for that packet; a refused
+reply or a failed call is asked once more, then the packet is counted unanswered and nothing is written. An answer
+already on disk is never asked again. The anthropic family is not called through an API here: :func:`write_briefs`
+writes one self-contained brief per unanswered packet, for an in-session agent.
 """
 from __future__ import annotations
 
@@ -27,7 +28,10 @@ from ..model_replies import (
     parse_json_reply,
     vertex_gemini_reply,
 )
+from . import restatement
 from .judge_prices import JudgePrices
+from .length_budget import word_count
+from .packets import RESTATEMENT
 from .unblind import AnswerError, unblind_answers
 
 API_FAMILIES = ("openai", "google")
@@ -45,7 +49,7 @@ PERSONAS_DIR = REPO_ROOT / "hero_users" / "personas"
 BRIEF = """You are one judge in a blind evaluation. Everything you need is in this brief: read no file, and never \
 open the judging run's key.json, manifest.json or any other packet.
 
-You are the person in this persona file ({persona_path}):
+{who} ({persona_path}):
 
 {persona_text}
 
@@ -72,6 +76,10 @@ class PendingPacket:
     persona_text: str
     packet_text: str
     packet: dict
+
+    @property
+    def is_labeller(self) -> bool:
+        return self.packet["judge"]["role"] == RESTATEMENT
 
     @property
     def characters(self) -> int:
@@ -134,6 +142,10 @@ def pending_packets(run_dir: Path, lines: list[dict], personas_dir: Path = PERSO
             raise JudgingError(f"{line['file']}: not a readable packet ({exc})") from exc
         if packet.get("packet_id") != packet_id or (packet.get("judge") or {}).get("persona") != line["persona"]:
             raise JudgingError(f"{line['file']} is not the packet the manifest names for {packet_id}")
+        if line.get("role") == RESTATEMENT:
+            pending.append(PendingPacket(packet_id, Path(restatement.__file__), restatement.LABELLER_ROLE,
+                                         packet_text, packet))
+            continue
         if line["persona"] not in personas:
             personas[line["persona"]] = persona_file(line["persona"], personas_dir)
         persona = personas[line["persona"]]
@@ -148,7 +160,10 @@ def answer_refusal(answer: object, packet: dict) -> str | None:
     not depend on which arm is behind a label, so the run's key is never read here."""
     if not isinstance(answer, dict):
         return "the reply is not one JSON object"
-    labels = {output["label"]: {"arm": "", "sample": ""} for output in packet["outputs"]}
+    labels = {output["label"]: {"arm": "", "sample": "",
+                                **({"turn_words": [word_count(t["text"]) for t in output["turns"]]}
+                                   if "turns" in output else {})}
+              for output in packet["outputs"]}
     key = {"packets": {packet["packet_id"]: {"labels": labels, "role": packet["judge"]["role"], "row": "",
                                               "persona": packet["judge"]["persona"], "family": ""}}}
     try:
@@ -250,7 +265,9 @@ def write_briefs(run_dir: Path, pending: list[PendingPacket], briefs_dir: Path) 
     for p in pending:
         path = briefs_dir / f"{p.packet_id}.md"
         persona = p.persona_path.relative_to(REPO_ROOT) if p.persona_path.is_relative_to(REPO_ROOT) else p.persona_path
-        path.write_text(BRIEF.format(persona_path=persona, persona_text=p.persona_text.rstrip("\n"),
+        who = ("You are the restatement labeller this role describes" if p.is_labeller
+               else "You are the person in this persona file")
+        path.write_text(BRIEF.format(who=who, persona_path=persona, persona_text=p.persona_text.rstrip("\n"),
                                      packet_id=p.packet_id, packet_text=p.packet_text.rstrip("\n"),
                                      answer_path=answer_path(Path(run_dir).resolve(), p.packet_id)),
                         encoding="utf-8")
