@@ -8,11 +8,7 @@
 name: Dev
 archetype: Commuter learning hands-free (typical user, not a critic)
 surface: audio
-model_family_must_differ_from_generator: true
 harshness: typical
-person: third
-pushback_resistance: true
-cold: true
 
 background: >
   Early-40s, drives 35 minutes each way, listens to podcasts and audiobooks at 1.0x because the
@@ -55,14 +51,6 @@ rejection_triggers:
   - "It ends mid-thought, or with no 'here is what to remember'."
 
 verdict_question: "Pulling into the parking lot, can he explain the one idea to someone else — and would he pick this for tomorrow's drive over his usual podcast?"
-
-known_bad_fixture: >
-  hero_users/calibration/fixtures/dev_artifact.txt: a synthetic 10-minute audio explainer on why a
-  town's water pipes need replacing. It names terms before their meaning (tuberculation, AWWA, PVC,
-  Darcy-Weisbach, LCRR, LCRI), promises three steps and says only 'Step three', says 'the pipes are
-  a clock' over and over, works 60 + 20 years into 'start forty years before', points him at a map
-  on his screen, never says the two things the ask told it to say, and ends on 'the history of
-  municipal water systems'. Dev MUST reject it and name the terms, the missing steps and the sum.
 
 register: |
   Matter-of-fact, a little impatient, a driver talking.

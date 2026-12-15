@@ -39,6 +39,14 @@ which from kitesforu-workers #3731 can exceed the order. At 1 min, `--tier mediu
 byte-identical in the 12 bodies measured (medium/high/ultra x 1-2 clips x stills on/off, 1 min).
 Pricing-page implication: none.
 
+## 2026-12-13 — story_judge refuses a judge of the writer's own family, and gains --dry-run ($0 or less)
+
+**Files:** `scripts/story_judge.py`, `src/kitesforu_qa/script_writer.py` (new), `scripts/acceptance_gate.py`,
+`scripts/full_artifact_checker.sh`, the persona YAMLs, four test files, this entry.
+COST-NEUTRAL OR LOWER because nothing adds a call: a judged job still makes story_judge's two Gemini Flash calls, a job
+the model-family rule refuses and every `--dry-run` stop before the first (Firestore reads only), and the checker's edge
+arm runs the gate's local numpy probe on one more local ffmpeg extraction. Pricing-page implication: none.
+
 ## 2026-12-08 — a restatement run sends each output, and the two synthetic controls, to one labeller per family (a ceiling of ~$0.073-0.075 a packet on gpt-5.4-mini, ~$0.041 on gemini-2.5-flash; $0 on every other path)
 
 **Files:** `src/kitesforu_qa/prompt_eval/restatement.py`, `restatement_controls.py`, `restatement_report.py`,

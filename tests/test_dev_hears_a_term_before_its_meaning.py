@@ -9,7 +9,6 @@ import sys
 from pathlib import Path
 
 import pytest
-import yaml
 
 from kitesforu_qa.prompt_eval.arithmetic_claims import wrong_sums
 from kitesforu_qa.prompt_eval.asks_delivered import asks_delivered
@@ -21,7 +20,7 @@ sys.path.insert(0, str(REPO / "scripts"))
 import story_judge  # noqa: E402
 
 FIXTURES = REPO / "hero_users" / "calibration" / "fixtures"
-PERSONA = yaml.safe_load((REPO / "hero_users" / "personas" / "dev-commuter.yaml").read_text())
+CALIBRATION = REPO / "hero_users" / "calibration" / "README.md"
 
 
 def _fixture(name: str) -> dict:
@@ -44,7 +43,8 @@ def test_his_brief_carries_terms_lost_points_and_questions():
 
 
 def test_his_known_bad_names_the_fixture_file_that_exists():
-    assert "hero_users/calibration/fixtures/dev_artifact.txt" in PERSONA["known_bad_fixture"]
+    dev_case = next(line for line in CALIBRATION.read_text().splitlines() if line.startswith("- **dev** (typical user)"))
+    assert "`fixtures/dev_artifact.txt`" in dev_case
     assert (FIXTURES / "dev_artifact.txt").is_file() and (FIXTURES / "dev_counterpart_good.txt").is_file()
 
 

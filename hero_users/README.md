@@ -10,8 +10,10 @@ Full design: `kitesforu-docs/proposals/hero-user-verification-system-2026-07-15/
 
 ## Layers
 1. **Personas** (`personas/*.yaml`) — 7 expert heroes (`harshness: high`) and 4 typical users (`harshness: typical`),
-   each = home_domain × error_class × verdict_question, with anti-sycophancy knobs + a `known_bad_fixture` it MUST
-   reject (rubber-stamp calibration).
+   each = home_domain × error_class × verdict_question. Every key is rendered into the critic's brief
+   (`story_judge.load_persona`) or read by named code; the persona test fails on a key nothing reads. The brief's
+   closing lines hold the anti-sycophancy behaviour for all of them (sees only the artifact, holds under pushback),
+   and `story_judge` refuses a judge model of the family that wrote the script. Known-bad cases: `calibration/`.
 2. **Rubric** (`RUBRIC.md`) — layered: L0 deterministic $0 gates (reuse acceptance_gate) → L1 hard content
    gates (relevance/factual/chart/no-garbled — GATES, not out-votable weights) → L2 8-axis scorecard →
    per-persona verdicts.
