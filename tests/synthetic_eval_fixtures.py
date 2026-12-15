@@ -26,3 +26,11 @@ def write_material(fixtures: Path, row_id: str, research: str = "", plan: str = 
         (row_dir / "research.md").write_text(research)
     if plan:
         (row_dir / "plan.md").write_text(plan)
+
+
+def write_brief(fixtures: Path, row_id: str, audience: str = "", must_include: list[str] | None = None,
+                end_cta: list[str] | None = None) -> Path:
+    path = fixtures / "rows" / row_id / "brief.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"audience": audience, "must_include": must_include or [], "end_cta": end_cta or []}))
+    return path

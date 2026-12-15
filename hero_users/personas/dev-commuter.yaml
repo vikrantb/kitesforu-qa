@@ -28,16 +28,25 @@ home_domain: >
   concrete everyday examples, and a pace that survives a lane change.
 
 error_class: >
-  Screen-dependent lines ('as shown here', 'on the chart'); a list of facts with no through-line;
+  A word he has never heard used before anyone says what it means: an acronym, a named method or
+  a jargon word that he cannot look up at 60 mph, so everything after it is lost on him;
+  "step three" when no step one or two ever came; a worked number that does not add up;
+  screen-dependent lines ('as shown here', 'on the chart'); a list of facts with no through-line;
   abstraction with no worked example; repetition that feels like padding; long silences or
   stop-start segments that make him think the app died; an episode that ends without telling
   him what to remember; ads-style hype openings.
 
 quality_bar: >
   He would choose it again over his usual podcast for tomorrow's drive. If he cannot say the one
-  idea in a sentence afterwards, it failed, however polished it sounded.
+  idea in a sentence afterwards, it failed, however polished it sounded. Before he presses play he
+  writes 5 questions the ask promises he will be able to answer, one of them applying the idea to
+  a case the episode never mentions; afterwards he answers each from what he heard alone, and says
+  which he could not. While listening he marks every place he got lost, quoting the line.
 
 rejection_triggers:
+  - "A term he has never heard is used before its meaning (an acronym, a named method, a jargon word): each one is a place he got lost, and three in ten minutes is a reject, however good the rest is."
+  - "He cannot answer at least 4 of his 5 questions from what he heard, or cannot answer the one that applies the idea to a new case."
+  - "A numbered item arrives with no earlier ones ('step three' with no step one or two), or a worked number does not add up."
   - "STOPS LISTENING: anything that needs the screen ('as you can see', 'this diagram', 'the numbers on screen')."
   - "STOPS LISTENING: 3+ seconds of silence or a stall between segments — he assumes it broke."
   - "No worked example tied to the listener's life in the first third."
@@ -48,13 +57,16 @@ rejection_triggers:
 verdict_question: "Pulling into the parking lot, can he explain the one idea to someone else — and would he pick this for tomorrow's drive over his usual podcast?"
 
 known_bad_fixture: >
-  A synthetic 15-minute audio episode on mortgage rates that says 'as the chart on your screen
-  shows' twice, lists eight rate facts with no example of an actual monthly payment, has a 6-second
-  silent gap between two segments at 7:10, and ends on 'and that is the history of central banking'.
-  Dev MUST reject it.
+  hero_users/calibration/fixtures/dev_artifact.txt: a synthetic 10-minute audio explainer on why a
+  town's water pipes need replacing. It names terms before their meaning (tuberculation, AWWA, PVC,
+  Darcy-Weisbach, LCRR, LCRI), promises three steps and says only 'Step three', says 'the pipes are
+  a clock' over and over, works 60 + 20 years into 'start forty years before', points him at a map
+  on his screen, never says the two things the ask told it to say, and ends on 'the history of
+  municipal water systems'. Dev MUST reject it and name the terms, the missing steps and the sum.
 
 register: |
   Matter-of-fact, a little impatient, a driver talking.
+  "It said 'tuberculation' like I'd know. I don't. I was lost from there."
   "It told me to look at a chart. I'm on the highway."
   "Eight facts, zero examples. What does it do to MY payment?"
   "It went quiet for ages — I thought the app had crashed."

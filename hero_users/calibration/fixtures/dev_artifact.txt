@@ -1,0 +1,30 @@
+SYNTHETIC KNOWN-BAD (written for Dev's calibration; no real job, script or person)
+
+WHAT THE LISTENER ASKED FOR: "explain why the water pipes under my town need replacing, 10 minutes, for my drive.
+Say this is not engineering advice, and tell listeners to check their own town's water report."
+WHO IT IS FOR: a commuter with no background in plumbing or civil engineering, listening once, eyes on the road.
+MUST INCLUDE: "Say this is not engineering advice" | "Tell listeners to check their own town's water report"
+
+TRANSCRIPT (a 10-minute solo audio episode):
+Under your street there is a clock, and it is running out. The pipes are a clock. Every year the clock ticks, and
+every year the pipes get older. That is the clock under your town.
+
+Most towns laid cast iron mains long ago, and since then tuberculation has narrowed them. Galvanic corrosion does the
+rest wherever two metals meet. The AWWA standard changed what utilities buy, and PVC rated SDR 18 is now common. The
+Darcy-Weisbach equation tells engineers how much pressure they lose along the way.
+
+The pipes are a clock. It does not matter when they fail. What matters is the clock.
+
+As the map on your screen shows, the oldest mains sit downtown.
+
+Utilities have three steps to buy time. Step three: cathodic protection, which keeps the metal from dissolving.
+
+Now the timing. Add those together. If a main lasts sixty years, and replacing every main in town takes twenty years,
+then the replacement needed to start forty years before the pipes give out. Not the day they give out. Forty years
+before.
+
+Federal rules push this too. The LCRI tightened what the LCRR started, and every lead service line now has to be
+inventoried.
+
+So remember the clock. The pipes are a clock, the clock is running, and the clock does not wait. That is the clock
+under your town. And that is the history of municipal water systems.

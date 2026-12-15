@@ -26,8 +26,11 @@ INSTRUCTIONS = {
         "yourself. Below is what someone asked for and {n} versions of it, in no particular order. You are not "
         "told who or what made them; do not guess. Read each version once, the way you would actually meet it. "
         "For each version answer: would you keep going to the end (if not, quote the line where you would stop); "
-        "how much it sounds like a real person (1-5); did it do what was asked (yes or no, and why); its defects, "
-        "worst first. Then rank every version from best to worst. Reply with JSON in answer_shape."
+        "how much it sounds like a real person (1-5); did it do what was asked (yes or no, and why); every line "
+        "where you got lost, quoted, with why (none is an empty list); its defects, worst first. If your persona "
+        "file asks you to write questions before reading, write them once in questions, from the request alone, "
+        "and answer them for each version in answers, null where that version never told you. Then rank every "
+        "version from best to worst. Reply with JSON in answer_shape."
     ),
     DEFECTS: (
         "You are {persona}, an expert reviewer: read your persona file in hero_users/personas/ and judge in your "
@@ -40,6 +43,7 @@ INSTRUCTIONS = {
 ANSWER_SHAPE = {
     VERDICT: {
         "packet_id": "<this packet's id>",
+        "questions": ["only when your persona file asks for them: written from the request before reading"],
         "per_output": [{
             "label": "Script A",
             "keep_listening": "true or false",
@@ -47,6 +51,8 @@ ANSWER_SHAPE = {
             "sounds_like_a_person": "1-5",
             "did_what_was_asked": "true or false",
             "why": "one or two sentences",
+            "lost_at": ["each line where you got lost, quoted, and why; an empty list when you never were"],
+            "answers": ["one per question, in order: your answer from this version, or null"],
             "defects": ["worst first"],
         }],
         "ranking": ["every label, best first"],

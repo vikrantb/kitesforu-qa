@@ -30,6 +30,9 @@ class Judgement:
     family: str
     rank: float
     keep_listening: bool
+    lost_points: int | None = None      # lines quoted in lost_at; None when the answer has no lost_at
+    answered: int | None = None         # questions answered from this output; None when no questions were asked
+    asked: int | None = None
 
 
 def read_answers(answers_dir: Path) -> list[dict]:
@@ -68,6 +71,20 @@ def true_or_false(value: object) -> bool | None:
     return None
 
 
+def _listening_record(packet_id: str, label: str, item: dict, asked: int) -> tuple[int | None, int | None]:
+    """(lines where the judge got lost, questions answered) for one output; None where the answer carries neither."""
+    lost = item.get("lost_at")
+    if lost is not None and not isinstance(lost, list):
+        raise AnswerError(f"{packet_id}: lost_at for {label} must be a list")
+    if not asked:
+        return (None if lost is None else len(lost)), None
+    replies = item.get("answers")
+    if not isinstance(replies, list) or len(replies) != asked:
+        raise AnswerError(f"{packet_id}: answers for {label} must hold one entry per question ({asked})")
+    answered = sum(1 for r in replies if isinstance(r, str) and r.strip())
+    return (None if lost is None else len(lost)), answered
+
+
 def unblind_answers(key: dict, answers: list[dict]) -> tuple[list[Judgement], list[dict], set[str]]:
     """The verdict judgements, the defect reports, and the answered packet ids. Refuses any malformed answer."""
     judgements: list[Judgement] = []
@@ -91,12 +108,17 @@ def unblind_answers(key: dict, answers: list[dict]) -> tuple[list[Judgement], li
                 kept = {label: true_or_false(per_output[label].get("keep_listening")) for label in labels}
                 if any(k is None for k in kept.values()):
                     raise AnswerError(f"{packet_id}: keep_listening must be true or false for every label")
+                questions = answer.get("questions") or []
+                if not isinstance(questions, list):
+                    raise AnswerError(f"{packet_id}: questions must be a list")
                 last = len(ranking) - 1
                 for position, label in enumerate(ranking):
                     source = labels[label]
+                    lost, answered_n = _listening_record(packet_id, label, per_output[label], len(questions))
                     judgements.append(Judgement(row=entry["row"], arm=source["arm"], sample=source["sample"],
                                                 family=entry["family"], rank=position / last,
-                                                keep_listening=kept[label]))
+                                                keep_listening=kept[label], lost_points=lost, answered=answered_n,
+                                                asked=len(questions) or None))
             for label, item in per_output.items():
                 found = item.get("defects") or []
                 if not isinstance(found, list):
@@ -119,8 +141,16 @@ def _r(value: float | None) -> float | None:
 
 def _score(judgements: list[Judgement]) -> dict:
     kept = sum(j.keep_listening for j in judgements)
-    return {"mean_rank": _r(mean(j.rank for j in judgements)), "keep_listening_rate": _r(kept / len(judgements)),
-            "keep_listening": f"{kept}/{len(judgements)}", "n": len(judgements)}
+    score = {"mean_rank": _r(mean(j.rank for j in judgements)), "keep_listening_rate": _r(kept / len(judgements)),
+             "keep_listening": f"{kept}/{len(judgements)}", "n": len(judgements)}
+    lost = [j.lost_points for j in judgements if j.lost_points is not None]
+    if lost:
+        score["lost_points_mean"] = _r(mean(lost))
+        score["lost_points_n"] = len(lost)
+    asked = [j for j in judgements if j.asked]
+    if asked:
+        score["questions_answered"] = f"{sum(j.answered or 0 for j in asked)}/{sum(j.asked or 0 for j in asked)}"
+    return score
 
 
 def noise_band(judgements: list[Judgement]) -> dict:
@@ -188,6 +218,15 @@ def build_report(key: dict, answers: list[dict]) -> dict:
     }
 
 
+def _listening_cells(score: dict) -> str:
+    cells = ""
+    if "lost_points_mean" in score:
+        cells += f"  lost points {score['lost_points_mean']:.2f} per read (n={score['lost_points_n']})"
+    if "questions_answered" in score:
+        cells += f"  questions answered {score['questions_answered']}"
+    return cells
+
+
 def render_report(report: dict) -> str:
     """The report as text. Every score carries its n; a missing band says why."""
     n = report["n"]
@@ -204,7 +243,7 @@ def render_report(report: dict) -> str:
         for arm, score in row["arms"].items():
             found = sum(len(d["defects"]) for d in row["defects"].get(arm, []))
             out.append(f"  {arm:<28} mean rank {score['mean_rank']:.3f}  keep {score['keep_listening']}  "
-                       f"n={score['n']}  defects {found}")
+                       f"n={score['n']}  defects {found}{_listening_cells(score)}")
     out.append("")
     out.append("all rows, pooled over judgements:")
     for arm, score in report["arms"].items():

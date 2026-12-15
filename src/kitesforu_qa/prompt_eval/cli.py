@@ -12,7 +12,8 @@ from pathlib import Path
 
 from .copied_phrases import DEFAULT_PHRASES_FILE, PhraseError, load_phrases
 from .fixtures import DEFAULT_FIXTURES, FixtureError, arm_names, open_arm, require_private
-from .instruments import measure_outputs, render_measurements
+from .instrument_controls import render_controls, run_controls
+from .instruments import measure_outputs, render_details, render_measurements, render_table
 from .packets import FAMILIES, ROLES, BlindingError, build_run, write_run
 from .rows import DEFAULT_ROWS_FILE, RowError, load_rows, select_rows
 from .unblind import AnswerError, build_report, read_answers, render_report
@@ -48,11 +49,15 @@ def parser() -> argparse.ArgumentParser:
     _common(unblind)
     unblind.add_argument("--run", required=True, help="the judging run's name: <fixtures>/judging/<run>/")
 
-    instruments = sub.add_parser("instruments", help="measure every output: length, copied phrases, names")
+    instruments = sub.add_parser("instruments", help="measure every output: length, copied phrases, names, terms "
+                                 "before meaning, dangling references, asks, wrong sums")
     _common(instruments)
     _arms(instruments)
     instruments.add_argument("--phrases", type=Path, default=DEFAULT_PHRASES_FILE, help="the copied-phrase list")
     instruments.add_argument("--out", type=Path, help="also write the full JSON report here (private)")
+    instruments.add_argument("--details", action="store_true",
+                             help="also print what each output was flagged for (private content: never paste it "
+                                  "into this public repo)")
     return root
 
 
@@ -93,12 +98,21 @@ def main(argv: list[str] | None = None) -> int:
             (run_dir / "report.txt").write_text(text, encoding="utf-8")
             sys.stdout.write(text)
         else:
+            controls = run_controls()
+            sys.stdout.write(render_controls(controls))
+            if not all(held for _, held in controls):
+                print("error: an instrument's controls did not hold, so its measurements would not count; "
+                      "nothing was measured", file=sys.stderr)
+                return 1
             report = measure_outputs(select_rows(rows, args.row), _open_arms(fixtures, args), fixtures,
                                      load_phrases(args.phrases))
             if args.out:
                 out = require_private(args.out, "instruments report")
                 out.write_text(json.dumps(report, ensure_ascii=False, indent=1), encoding="utf-8")
             sys.stdout.write(render_measurements(report))
+            sys.stdout.write(render_table(report))
+            if args.details:
+                sys.stdout.write(render_details(report))
     except (RowError, FixtureError, BlindingError, AnswerError, PhraseError, FileNotFoundError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1

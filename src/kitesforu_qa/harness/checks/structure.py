@@ -1,12 +1,13 @@
 """Structure + script checks (Claude-main lane) — all deterministic ($0).
 
 Genre-agnostic structural checks + explainer-specific content checks that encode the founder's
-explainer DEEP-quality bar (density > length, substance > banter, real examples, top-down). These
+explainer DEEP-quality bar (density > length, substance > banter, terms explained, top-down). These
 are the TEMPLATE for the thousands the research synthesis will add — each check is one tiny function
 returning bool | (bool, evidence) | (bool, score, evidence); raise skip() when N/A.
 """
 import re
 
+from ...prompt_eval.terms_before_meaning import terms_before_meaning
 from ..check import check, skip
 
 # ── genre-agnostic structure ────────────────────────────────────────────────
@@ -75,22 +76,31 @@ def _is_explainer(art) -> bool:
     return "explain" in g or "educational" in g or "explain" in ct
 
 
-@check("explainer.has_example", dimension="content", genre="explainer", severity="high")
-def explainer_has_example(art):
-    "An explainer must give at least one concrete/practical example, not pure abstraction."
+#: The most unexplained terms per minute an explainer can carry and still pass: a meaning-first explainer measured
+#: 0.45 (one false flag), a jargon-first episode 1.8.
+TERMS_BEFORE_MEANING_PER_MINUTE = 0.5
+
+
+@check("explainer.terms_explained_before_use", dimension="content", genre="explainer", severity="medium")
+def explainer_terms_explained_before_use(art):
+    "An explainer gives a term's meaning before or as it names it; English only, and advisory (medium)."
     if not _is_explainer(art):
         skip("not an explainer")
-    t = art.script_text.lower()
-    n = t.count("for example") + t.count("for instance") + t.count("imagine") + t.count("say you") + t.count("think of") + t.count("like when")
-    return n >= 1, min(1.0, n / 2), f"{n} concrete-example markers"
-
-
-@check("explainer.defines_terms", dimension="content", genre="explainer", severity="medium")
-def explainer_defines_terms(art):
-    "An explainer should define/ground its terms (is/means/refers to/called/works by)."
-    t = art.script_text.lower()
-    n = t.count(" is ") + t.count(" means ") + t.count("refers to") + t.count("called") + t.count("works by")
-    return n >= 2, f"{n} definition signals"
+    inputs = art.doc.get("inputs") or {}
+    if not str(inputs.get("language") or "en").lower().startswith("en"):
+        skip("the term check reads English only")
+    if not art.word_count:
+        skip("no script")
+    understood = (inputs.get("user_request") or {}).get("understood") or {}
+    audience = " ".join(filter(None, (str(inputs.get("audience") or ""),
+                                      str((understood.get("audience") or {}).get("text") or ""))))
+    report = terms_before_meaning(art.script_text, audience)
+    minutes = (art.audio_duration_s / 60) or float(inputs.get("duration_min") or 0) or art.word_count / 150
+    rate = len(report.unexplained) / minutes
+    shown = ", ".join(report.unexplained[:8]) + (" ..." if len(report.unexplained) > 8 else "")
+    return (rate <= TERMS_BEFORE_MEANING_PER_MINUTE, max(0.0, 1 - rate / (4 * TERMS_BEFORE_MEANING_PER_MINUTE)),
+            f"{len(report.unexplained)} terms used before their meaning in {minutes:.1f} min "
+            f"({rate:.2f}/min): {shown or 'none'}")
 
 
 @check("explainer.density", dimension="content", genre="explainer", severity="medium")

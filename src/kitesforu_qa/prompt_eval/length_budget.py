@@ -33,9 +33,11 @@ SHORT_BAND_MAX_SECONDS = 90.0
 
 #: Seconds of non-speech the workers plan around a take of each asked length (in seconds) when no job config is
 #: known: ``planned_non_speech_s(ask_s, audio_config=None, preferences=None)``. One entry per length the eval set
-#: asks for, pinned by the same test, which also refuses a row whose length has no entry.
+#: asks for, including the private rows' lengths (132 and 1140), every entry pinned by the same test, which also
+#: refuses a public row whose length has no entry.
 PLANNED_NON_SPEECH_S: dict[int, float] = {
-    36: 0.91, 45: 5.615, 60: 8.775, 300: 18.785, 480: 26.065, 600: 31.07, 900: 43.81, 1080: 51.545,
+    36: 0.91, 45: 5.615, 60: 8.775, 132: 11.505, 300: 18.785, 480: 26.065, 600: 31.07, 900: 43.81, 1080: 51.545,
+    1140: 53.82,
 }
 
 
