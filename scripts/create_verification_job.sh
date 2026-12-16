@@ -229,17 +229,19 @@ while [[ $# -gt 0 ]]; do
                     # (`video_skip_reason: fiction_or_undetermined_no_opt_in`), so this arm
                     # never exercises fiction video. Use `--visuals` for a story ask.
                     #
-                    # ⚠️ REQUIRES A LONGER DURATION — it does NOTHING at the 0.167min default.
-                    # MEASURED 2026-08-18, job 9725a85c (~$0.025, wasted): a 10s run authors no
-                    # BLUEPRINT, and `stages/visuals/flags.py::_is_nonfiction` fails SAFE to
-                    # fiction when the blueprint is absent, so the stage logs
+                    # It renders only once the job's non-fiction BLUEPRINT exists when the stage
+                    # decides: `stages/visuals/flags.py::_is_nonfiction` fails SAFE to fiction
+                    # without one, so the stage logs
                     #   "story_visuals: blueprint never completed"
                     #   "story_visuals: skip — not opted in and (opted out or not non-fiction)"
                     # and renders nothing. That skip is BY DESIGN (no spend on an undetermined
-                    # job) — do not "fix" the gate. Note the persisted doc afterwards reports
+                    # job) — do not "fix" the gate. Note the persisted doc afterwards may report
                     # _is_nonfiction=True, which makes it LOOK like an ordering race; it is not,
                     # the blueprint simply did not exist at decision time.
-                    # ⇒ pair it with --duration (>0.5 needs the FOUNDER_SPEND_ACK file).
+                    # A 10s run did this on 2026-08-18 (job 9725a85c), but the stored 10s
+                    # non-short jobs since 2026-08 that sent neither visuals key made a video
+                    # 75 times in 77, each with a blueprint, so the default duration is not
+                    # refused. A longer --duration is the surer arm (>0.5 needs the ACK file).
     --content-rating) require_value "$@"; CONTENT_RATING="$2"; shift 2 ;;  # g|pg|pg_13|r — sets body.content_rating
     --end-cta) require_value "$@"; END_CTA="$2"; shift 2 ;;  # like,subscribe,share,comment|all — sets body.end_cta
     --motion-clips) require_value "$@"; MOTION_CLIPS="$2"; shift 2 ;;  # 0-3 purchased Veo clips — T4, needs the ACK
@@ -360,17 +362,8 @@ fi
 # Without --short, --visuals, --visuals-auto or --motion-clips the request opts out of visuals, and the visuals worker
 # returns before it closes any video on the ending: a paid run that cannot show what it asked for.
 if [[ -n "$END_CTA" && "$VISUALS" == "false" && "$SHORT" == "false" ]]; then
-  echo "--end-cta needs a run that makes a video (--short, --visuals, --motion-clips, or --visuals-auto with a" >&2
-  echo "--duration above 0.167): this one opts out of visuals, so no video would close on the ending. Nothing was sent." >&2
-  exit 1
-fi
-# --visuals-auto alone sends neither visuals key, and at the 10 s default the job authors no blueprint, so the visuals
-# worker skips the video (see --visuals-auto above): the same paid run with no ending. Motion clips are a purchase the
-# api turns into wants_visuals, so they make a video at any duration.
-if [[ -n "$END_CTA" && "$VISUALS" == "auto" && "$MOTION_CLIPS" == "0" && "$SHORT" == "false" ]] &&
-   awk -v d="$DURATION" 'BEGIN { exit !(d + 0 <= 0.167) }'; then
-  echo "--end-cta with --visuals-auto needs a --duration above 0.167: at the 10 s default a --visuals-auto run makes" >&2
-  echo "no video, so none would close on the ending. Nothing was sent." >&2
+  echo "--end-cta needs a run that makes a video (--short, --visuals, --visuals-auto or --motion-clips): this one" >&2
+  echo "opts out of visuals, so no video would close on the ending. Nothing was sent." >&2
   exit 1
 fi
 
@@ -513,7 +506,7 @@ if [[ "$DRY_RUN" != "true" && -z "${TEST_API_KEY:-}" ]]; then
 fi
 
 # Born-short routing is a QUERY PARAM (crud.py: `?short_video=true`, P0d). The api always honours it: a
-# duration above the 2-minute short band is clamped into it (podcast_services.resolve_short_video_hint).
+# duration above the 2-minute short band is clamped into it (podcast_services.clamp_duration_for_short_video).
 POST_URL="$API_BASE/v1/podcasts"
 [[ "$SHORT" == "true" ]] && POST_URL="${POST_URL}?short_video=true"
 # What the POST creates, the reply key that names it, and the route its status is read on.
