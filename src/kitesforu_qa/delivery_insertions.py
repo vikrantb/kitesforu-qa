@@ -8,8 +8,9 @@ pronunciation check scores its transcript against the script, so each is an inse
 Only what the producer injects is given back:
 
 * a stammer: a turn's OPENING word, heard twice in a row, on a turn the injector may touch (not the Narrator's, six
-  or more words, in a genre it stammers in when the record names one). One per run, so a voice that loops the word
-  still counts the other repeats; a doubled word anywhere else, or one the script does not have there, still counts;
+  or more words, in a genre it stammers in when the record names one), on a job the audio worker completed while it
+  still ran the injector. One per run, so a voice that loops the word still counts the other repeats; a doubled word
+  anywhere else, or one the script does not have there, still counts;
 * a laugh or sigh: a token a recognizer writes for one ("heh" for a laugh, "huh" or "hmm" for a sigh), once per run.
   Hesitations ("um", "uh") are not given back: the producer never injects them.
 
@@ -18,8 +19,9 @@ Tokens are normalised and aligned as ``number_spelling`` does, and no stretch gi
 """
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from difflib import SequenceMatcher
-from typing import Iterable, Optional
+from typing import Any, Iterable, Optional
 
 from kitesforu_qa.number_spelling import normalised_words
 
@@ -38,15 +40,39 @@ STAMMER_GENRES = frozenset({
 #: The injector leaves a line alone below this many words.
 STAMMER_MIN_WORDS = 6
 
+#: From this moment the audio worker served a build with no injector, so a job it completed from then on was voiced
+#: with no stammer, and a doubled opening word on it is the voice's own. STAMMER_GENRES is the injector as it last ran.
+STAMMER_INJECTOR_RETIRED_AT = datetime(2026, 12, 15, 6, 18, tzinfo=timezone.utc)
 
-def delivery_insertions(turns: Iterable[tuple[str, str]], heard: str, genre: Optional[str] = None) -> int:
+
+def stammers_were_injected(completed_at: Any) -> bool:
+    """Whether the audio worker that completed the job still ran the stammer injector, from the job's ``completed_at``
+    (a datetime, or an ISO-8601 string). True when the record does not say: a job with no readable completion time is
+    judged as the injector may have voiced it, as a record with no genre is."""
+    when = completed_at
+    if isinstance(when, str):
+        try:
+            when = datetime.fromisoformat(when.strip().replace("Z", "+00:00"))
+        except ValueError:
+            return True
+    if not isinstance(when, datetime):
+        return True
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=timezone.utc)
+    return when < STAMMER_INJECTOR_RETIRED_AT
+
+
+def delivery_insertions(turns: Iterable[tuple[str, str]], heard: str, genre: Optional[str] = None,
+                        stammers_injected: bool = True) -> int:
     """The insertions in ``heard`` against the turns' text that are an injected stammer or a directed laugh or sigh.
-    ``turns`` are ``(speaker, text)``; ``genre`` is the job's, or None when the record names none."""
+    ``turns`` are ``(speaker, text)``; ``genre`` is the job's, or None when the record names none;
+    ``stammers_injected`` is False for a job voiced after the injector was retired (:func:`stammers_were_injected`),
+    which gets only its laughs and sighs back."""
     ref: list[str] = []
     openings: set[int] = set()
     for speaker, text in turns:
         words = normalised_words(text)
-        if words and _may_stammer(speaker, text, genre):
+        if words and stammers_injected and _may_stammer(speaker, text, genre):
             openings.add(len(ref))
         ref.extend(words)
     hyp = normalised_words(heard)
