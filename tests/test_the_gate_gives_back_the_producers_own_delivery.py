@@ -12,12 +12,14 @@ import importlib.util
 import json
 import subprocess
 import sys
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
 from producer_tree import workers_python
 
-from kitesforu_qa.delivery_insertions import delivery_insertions
+from kitesforu_qa.delivery_insertions import (STAMMER_INJECTOR_RETIRED_AT, delivery_insertions,
+                                              stammers_were_injected)
 
 _GATE = Path(__file__).resolve().parents[1] / "scripts" / "acceptance_gate.py"
 
@@ -187,35 +189,41 @@ def test_the_fixtures_carry_the_producers_counts(producer, name):
     assert producer[name] == list(PRODUCER_COUNTS[name][2:]), name
 
 
-def test_the_stammer_genres_are_the_genres_the_producer_stammers_in(workers_src):
-    """The producer writes an opening-word stammer only on its fiction path (``_apply_fiction_disfluency``); comedy and
-    standup are injected into, but through the non-fiction path, which never doubles a word. So ``STAMMER_GENRES`` is
-    its ``_FICTION_GENRES``, and its own injector, rolled over 200 seeds, stammers in no other genre it injects into."""
-    from kitesforu_qa.delivery_insertions import STAMMER_GENRES
-    from kitesforu_qa.number_spelling import normalised_words
+def test_the_producer_injects_no_stammer_any_more(workers_src):
+    """The injector is deleted, so ``STAMMER_GENRES`` is the injector as it last ran and the gate gives a stammer back
+    only on a job completed before it was retired. A producer that injects again turns this red: mirror its genres and
+    move ``STAMMER_INJECTOR_RETIRED_AT``."""
+    src = Path(workers_src)
+    sources = {p: p.read_text(errors="ignore") for p in src.rglob("*.py")}
+    assert any("def compute_wer" in text for text in sources.values()), "the scan read no producer source"
+    assert not (src / "workers" / "common" / "disfluency_injector.py").exists()
+    injecting = sorted(str(p.relative_to(src)) for p, text in sources.items() if "def inject_disfluenc" in text)
+    assert injecting == []
 
-    py = workers_python()
-    if not py:
-        pytest.skip("no kitesforu-workers venv (set KFU_WORKERS_PYTHON): SKIPPED, not passed")
-    probe = r'''
-import json, sys, warnings
-sys.path.insert(0, sys.argv[1])
-warnings.simplefilter("ignore")
-from workers.common import disfluency_injector as d
-line = {"speaker": "Owner", "text": "Then close early with me before the rain gets worse tonight, friend.", "emotion": "nervous"}
-rolls = {g: [d.inject_disfluency_single_line(dict(line), g, seed, 0)["text"] for seed in range(200)]
-         for g in sorted(d._INJECTION_ALLOWED_GENRES)}
-print(json.dumps({"fiction": sorted(d._FICTION_GENRES), "rolls": rolls}))
-'''
-    run = subprocess.run([py, "-I", "-c", probe, workers_src], capture_output=True, text=True, timeout=180)
-    assert run.returncode == 0, run.stderr[-2000:]
-    got = json.loads(run.stdout.strip().splitlines()[-1])
-    assert STAMMER_GENRES == frozenset(got["fiction"])
 
-    def opens_with_a_stammer(text: str) -> bool:
-        words = normalised_words(text)
-        return len(words) >= 2 and words[0] == words[1]
+@pytest.mark.parametrize("completed_at, injected", [
+    (datetime(2026, 12, 15, 6, 17, 59, tzinfo=timezone.utc), True),
+    (datetime(2026, 12, 15, 6, 18, tzinfo=timezone.utc), False),
+    (datetime(2026, 12, 15, 6, 17, 59), True),
+    ("2026-12-15T06:18:01Z", False),
+    ("2026-12-14T09:16:32.184000+00:00", True),
+    ("not a time", True),
+    (None, True),
+], ids=["aware-before", "aware-at", "naive-before", "iso-z-after", "iso-offset-before", "unreadable", "absent"])
+def test_the_injector_ran_until_its_retirement(completed_at, injected):
+    assert stammers_were_injected(completed_at) is injected
 
-    stammering = {g for g, texts in got["rolls"].items() if any(opens_with_a_stammer(t) for t in texts)}
-    assert stammering and stammering <= STAMMER_GENRES, sorted(stammering - STAMMER_GENRES)
-    assert {"comedy", "standup"} <= set(got["rolls"]) - stammering
+
+def test_a_job_completed_after_the_retirement_gets_only_its_laughs_and_sighs_back(gate):
+    """Four opening-word stammers and two laughs: before the retirement all six are the producer's; after it the two
+    laughs are, and the four doubled openings are the voice's own, so the master is a finding again."""
+    doc = _doc("delivered")
+    pron = doc["stages"]["job-audio"]["qa"]["pronunciation"]
+    doc["completed_at"] = STAMMER_INJECTOR_RETIRED_AT - timedelta(seconds=1)
+    assert gate._delivery_insertions(doc, pron) == 6
+    assert gate._spoken_not_written_issues(doc) == []
+    doc["completed_at"] = STAMMER_INJECTOR_RETIRED_AT
+    assert gate._delivery_insertions(doc, pron) == 2
+    assert delivery_insertions(_turns(TURNS), DELIVERED, stammers_injected=False) == 2
+    assert delivery_insertions(OWNER, "Then, then close early with me before the rain gets worse.",
+                               stammers_injected=False) == 0

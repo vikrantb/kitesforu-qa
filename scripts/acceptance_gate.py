@@ -696,16 +696,18 @@ def _spelled_number_insertions(d: dict[str, Any], pron: dict[str, Any]) -> int:
 
 def _delivery_insertions(d: dict[str, Any], pron: dict[str, Any]) -> int:
     """The check's insertions that are an injected stammer or a directed laugh or sigh (``delivery_insertions``), from
-    its stored transcript against the script's turns, with the job's genre when the record names one; 0 when either
-    text is missing. A stored transcript cut at its cap gives back only what its first part holds."""
-    from kitesforu_qa.delivery_insertions import delivery_insertions
+    its stored transcript against the script's turns, with the job's genre when the record names one, and no stammer
+    back for a job completed after the injector was retired; 0 when either text is missing. A stored transcript cut at
+    its cap gives back only what its first part holds."""
+    from kitesforu_qa.delivery_insertions import delivery_insertions, stammers_were_injected
     from kitesforu_qa.harness import Artifact
 
     heard = pron.get("transcript")
     turns = [(who, said) for who, said in Artifact.from_doc(d).turns if said.strip()]
     if not isinstance(heard, str) or not heard.strip() or not turns:
         return 0
-    return delivery_insertions(turns, heard, _stammer_genre(d))
+    return delivery_insertions(turns, heard, _stammer_genre(d),
+                               stammers_injected=stammers_were_injected(d.get("completed_at")))
 
 
 def _stammer_genre(d: dict[str, Any]) -> str | None:
