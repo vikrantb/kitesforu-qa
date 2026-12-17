@@ -317,7 +317,8 @@ def extract_job_features(doc: dict) -> dict | None:
 
 def _has_a_read_source(fmt_content: dict) -> bool:
     """Whether a generated format lists a source with a web address. A name with none is one the
-    research model recalled, which a writeup no longer lists, so its absence is no collapse."""
+    research model recalled, which a writeup stops listing once its sources must be pages it read
+    (kitesforu-course-workers #228), so its absence is no collapse."""
     sources = fmt_content.get("sources")
     if not isinstance(sources, list):
         return False
