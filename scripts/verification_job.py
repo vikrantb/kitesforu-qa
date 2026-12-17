@@ -1054,8 +1054,8 @@ def status_fields(snapshot: Dict[str, Any], *, expect_video: bool, no_video_reas
     Joined with ``|`` by the CLI (a tab is IFS whitespace, so an empty field would collapse and shift every
     field after it); a ``|`` inside the reason is replaced.
 
-    ``video_expected``: the script's own request (``expect_video``: ``--visuals``, ``--visuals-auto``, or a
-    purchase), OR the doc's ``wants_visuals``. ``--visuals-auto`` sends neither key and the workers' $0
+    ``video_expected``: the script's own request (``expect_video``: ``--visuals``, ``--visuals-auto``, a
+    purchase, or ``--short``), OR the doc's ``wants_visuals``. ``--visuals-auto`` sends neither key and the workers' $0
     non-fiction default never writes ``wants_visuals``, so ``/status`` alone called that run audio-only, and
     the wait printed "Grade it" while the visuals it was run to exercise were still rendering (#175 round-5
     code critic F1).
