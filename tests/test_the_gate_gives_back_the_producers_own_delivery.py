@@ -1,10 +1,12 @@
 """The spoken-not-written check gives back the stammers and laughs or sighs the producer injects, and nothing else.
 
-The producer can voice a fiction line with a stammer on its opening word, and directs laughs and sighs that a
-recognizer writes as "heh". Its pronunciation check scores those as insertions against the script, so a master with no
-invented word could cross both floors. A word the master really adds, a doubled word anywhere but a turn's opening, a
-hesitation, and a name spelled letter by letter still count. Each guard has a test that fails without it. Synthetic text only; the producer's counts are literals, and the last test re-derives them with
-the producer's own code.
+Until its stammer injector was retired the producer could voice a fiction line with a stammer on its opening word, and
+it directs laughs and sighs that a recognizer writes as "heh". Its pronunciation check scores those as insertions
+against the script, so a master with no invented word could cross both floors. A word the master really adds, a doubled
+word anywhere but a turn's opening, a hesitation, and a name spelled letter by letter still count. Each guard has a
+test that fails without it. Synthetic text only; the producer's counts are literals that
+``test_the_fixtures_carry_the_producers_counts`` re-derives with the producer's own code, and the stammer genres are
+re-derived from the last producer that ran the injector.
 """
 from __future__ import annotations
 
@@ -16,7 +18,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
-from producer_tree import workers_python
+from producer_tree import workers_python, workers_repo
 
 from kitesforu_qa.delivery_insertions import (STAMMER_INJECTOR_RETIRED_AT, delivery_insertions,
                                               stammers_were_injected)
@@ -215,8 +217,9 @@ def test_the_injector_ran_until_its_retirement(completed_at, injected):
 
 
 def test_a_job_completed_after_the_retirement_gets_only_its_laughs_and_sighs_back(gate):
-    """Four opening-word stammers and two laughs: before the retirement all six are the producer's; after it the two
-    laughs are, and the four doubled openings are the voice's own, so the master is a finding again."""
+    """Four opening-word stammers and two laughs: before the retirement all six are the producer's; after it only the
+    two laughs are, and the four doubled openings count as words the master adds. Four is under the five-word floor, so
+    this master is still no finding; the invented clause below is."""
     doc = _doc("delivered")
     pron = doc["stages"]["job-audio"]["qa"]["pronunciation"]
     doc["completed_at"] = STAMMER_INJECTOR_RETIRED_AT - timedelta(seconds=1)
@@ -227,3 +230,73 @@ def test_a_job_completed_after_the_retirement_gets_only_its_laughs_and_sighs_bac
     assert delivery_insertions(_turns(TURNS), DELIVERED, stammers_injected=False) == 2
     assert delivery_insertions(OWNER, "Then, then close early with me before the rain gets worse.",
                                stammers_injected=False) == 0
+
+
+def test_after_the_retirement_the_finding_names_only_the_laughs_and_sighs_it_gave_back(gate):
+    """The invented clause beside the delivery, on a job completed after the retirement: 13 words its script does not
+    have, and the two given back are named as what they are."""
+    doc = _doc("invented")
+    doc["completed_at"] = STAMMER_INJECTOR_RETIRED_AT
+    issues = gate._spoken_not_written_issues(doc)
+    assert [i["sev"] for i in issues] == ["MAJOR"]
+    assert "the master says 13 words its script does not" in issues[0]["msg"]
+    assert "(2 more were laughs and sighs, as the producer injects)" in issues[0]["msg"]
+
+
+#: The last kitesforu-workers commit with the stammer injector: the parent of the commit that deleted it, and the build
+#: the audio worker served until ``STAMMER_INJECTOR_RETIRED_AT``. ``STAMMER_GENRES`` is its injector.
+LAST_INJECTING_PRODUCER = "33f6397f0c609b495f318e8b480e17fb34c6c22b"
+_INJECTOR = "src/workers/common/disfluency_injector.py"
+
+
+@pytest.fixture(scope="module")
+def last_injecting_producer(tmp_path_factory) -> str:
+    """``src/`` of :data:`LAST_INJECTING_PRODUCER`, archived from the workers checkout, after checking that the commit
+    which deleted the injector on its ``origin/main`` has it as its parent."""
+    repo = workers_repo()
+    if repo is None:
+        pytest.skip("no kitesforu-workers checkout (set KFU_WORKERS_REPO): SKIPPED, not passed")
+    git = ["git", "-C", str(repo)]
+    deletion = subprocess.run(git + ["log", "-1", "--diff-filter=D", "--format=%P", "origin/main", "--", _INJECTOR],
+                              capture_output=True, text=True, check=True).stdout.split()
+    assert deletion == [LAST_INJECTING_PRODUCER], f"the injector's deletion has parents {deletion}"
+    tree = tmp_path_factory.mktemp("last-injecting-producer")
+    archive = subprocess.run(git + ["archive", LAST_INJECTING_PRODUCER, "--", "src/workers"], check=True,
+                             capture_output=True).stdout
+    subprocess.run(["tar", "-x", "-C", str(tree)], input=archive, check=True)
+    assert (tree / _INJECTOR).stat().st_size > 1_000, "the archived injector is empty"
+    return str(tree / "src")
+
+
+def test_the_stammer_genres_are_the_genres_the_last_injector_stammered_in(last_injecting_producer):
+    """The injector wrote an opening-word stammer only on its fiction path (``_apply_fiction_disfluency``); comedy and
+    standup were injected into, but through the non-fiction path, which never doubles a word. So ``STAMMER_GENRES`` is
+    its ``_FICTION_GENRES``, and the injector, rolled over 200 seeds, stammers in no other genre it injects into."""
+    from kitesforu_qa.delivery_insertions import STAMMER_GENRES
+    from kitesforu_qa.number_spelling import normalised_words
+
+    py = workers_python()
+    if not py:
+        pytest.skip("no kitesforu-workers venv (set KFU_WORKERS_PYTHON): SKIPPED, not passed")
+    probe = r'''
+import json, sys, warnings
+sys.path.insert(0, sys.argv[1])
+warnings.simplefilter("ignore")
+from workers.common import disfluency_injector as d
+line = {"speaker": "Owner", "text": "Then close early with me before the rain gets worse tonight, friend.", "emotion": "nervous"}
+rolls = {g: [d.inject_disfluency_single_line(dict(line), g, seed, 0)["text"] for seed in range(200)]
+         for g in sorted(d._INJECTION_ALLOWED_GENRES)}
+print(json.dumps({"fiction": sorted(d._FICTION_GENRES), "rolls": rolls}))
+'''
+    run = subprocess.run([py, "-I", "-c", probe, last_injecting_producer], capture_output=True, text=True, timeout=180)
+    assert run.returncode == 0, run.stderr[-2000:]
+    got = json.loads(run.stdout.strip().splitlines()[-1])
+    assert STAMMER_GENRES == frozenset(got["fiction"])
+
+    def opens_with_a_stammer(text: str) -> bool:
+        words = normalised_words(text)
+        return len(words) >= 2 and words[0] == words[1]
+
+    stammering = {g for g, texts in got["rolls"].items() if any(opens_with_a_stammer(t) for t in texts)}
+    assert stammering and stammering <= STAMMER_GENRES, sorted(stammering - STAMMER_GENRES)
+    assert {"comedy", "standup"} <= set(got["rolls"]) - stammering
