@@ -238,10 +238,11 @@ while [[ $# -gt 0 ]]; do
                     # job) — do not "fix" the gate. Note the persisted doc afterwards may report
                     # _is_nonfiction=True, which makes it LOOK like an ordering race; it is not,
                     # the blueprint simply did not exist at decision time.
-                    # A 10s run did this on 2026-08-18 (job 9725a85c), but the stored 10s
-                    # non-short jobs since 2026-08 that sent neither visuals key made a video
-                    # 75 times in 77, each with a blueprint, so the default duration is not
-                    # refused. A longer --duration is the surer arm (>0.5 needs the ACK file).
+                    # A 10s run logged this skip on its first visuals pass on 2026-08-18, yet its
+                    # stored doc, like 75 of the 77 stored 10s non-short jobs since 2026-08 that
+                    # sent neither visuals key, has a blueprint and a video, so the default
+                    # duration is not refused. A longer --duration gives the blueprint more time
+                    # to exist before that decision (>0.5 needs the ACK file).
     --content-rating) require_value "$@"; CONTENT_RATING="$2"; shift 2 ;;  # g|pg|pg_13|r — sets body.content_rating
     --end-cta) require_value "$@"; END_CTA="$2"; shift 2 ;;  # like,subscribe,share,comment|all — sets body.end_cta
     --motion-clips) require_value "$@"; MOTION_CLIPS="$2"; shift 2 ;;  # 0-3 purchased Veo clips — T4, needs the ACK

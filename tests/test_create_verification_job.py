@@ -1094,7 +1094,7 @@ def test_a_short_waits_for_the_video_it_always_makes(harness):
     # e2bda0fa: a dead pass's `rendering` beside a by-design audio-only skip, no clips, no video.
     ({"visual_status": "partial", "video_status": "rendering", "skip": "audio_only_no_clips"},
      "video_skip_reason=audio_only_no_clips"),
-    # the opt-in gate's own stamp (job 9725a85c's class: a 10 s --visuals-auto run plans nothing)
+    # the opt-in gate's own stamp: a run whose undetermined content sent no visuals opt-in
     ({"visual_status": "done", "skip": "fiction_or_undetermined_no_opt_in"},
      "video_skip_reason=fiction_or_undetermined_no_opt_in"),
 ])
