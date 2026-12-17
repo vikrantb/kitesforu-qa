@@ -86,7 +86,7 @@ def main() -> int:
     # feedback_subjective_content_checks_are_false_positives.
     unreliable = {
         "explainer.lands_takeaway", "explainer.surfaces_misconception",
-        "explainer.grounded_research_or_brief",
+        "explainer.has_example", "explainer.grounded_research_or_brief",
         "explainer.opening_hooks_curiosity", "explainer.top_down_opening",
         "explainer.example_has_numbers", "explainer.terms_explained_before_use",
     }

@@ -1,7 +1,7 @@
 """Structure + script checks (Claude-main lane) — all deterministic ($0).
 
 Genre-agnostic structural checks + explainer-specific content checks that encode the founder's
-explainer DEEP-quality bar (density > length, substance > banter, terms explained, top-down). These
+explainer DEEP-quality bar (density > length, substance > banter, real examples, terms explained, top-down). These
 are the TEMPLATE for the thousands the research synthesis will add — each check is one tiny function
 returning bool | (bool, evidence) | (bool, score, evidence); raise skip() when N/A.
 """
@@ -74,6 +74,16 @@ def _is_explainer(art) -> bool:
     g = (art.genre or "").lower()
     ct = (art.content_type or "").lower()
     return "explain" in g or "educational" in g or "explain" in ct
+
+
+@check("explainer.has_example", dimension="content", genre="explainer", severity="high")
+def explainer_has_example(art):
+    "An explainer must give at least one concrete/practical example, not pure abstraction."
+    if not _is_explainer(art):
+        skip("not an explainer")
+    t = art.script_text.lower()
+    n = t.count("for example") + t.count("for instance") + t.count("imagine") + t.count("say you") + t.count("think of") + t.count("like when")
+    return n >= 1, min(1.0, n / 2), f"{n} concrete-example markers"
 
 
 #: The most unexplained terms per minute an explainer can carry and still pass: a meaning-first explainer measured
