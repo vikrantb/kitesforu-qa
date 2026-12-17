@@ -312,7 +312,7 @@ def render_plan(run: str, family: str, model: str, lines: list[dict], pending: l
         f"{'dry run, nothing sent' if dry_run else 'estimate'}: {n} call(s); input ~{tokens_in:,} tokens "
         f"(characters / {CHARS_PER_TOKEN}); output at most {tokens_out:,} tokens ({MAX_ANSWER_TOKENS:,} a call) "
         f"-> at most ${usd:.4f}; up to {n * ATTEMPTS} call(s) and ${refused_usd:.4f} if every reply is refused "
-        f"(each retry resends the refused reply, at most {retry_added_tokens():,} tokens more)",
+        f"(each retry resends the refused reply: at most {retry_added_tokens():,} input tokens more a retry)",
     ]) + "\n"
 
 
