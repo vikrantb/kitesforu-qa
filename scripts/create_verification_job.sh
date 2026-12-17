@@ -358,10 +358,17 @@ if [[ "$MOTION_CLIPS" != "0" && "$VISUALS" == "false" ]]; then
   echo "  note: --motion-clips implies --visuals-auto (the default would opt the job out of visuals)" >&2
 fi
 
+# ---- Whether this run makes a video: one rule for the ending check and the wait -------------
+# --visuals, --visuals-auto and --motion-clips ask for one. A born-short always makes one: the visuals worker exempts a
+# short from the audio-only opt-out and renders its $0 video (workers stages/visuals/worker.py, `_born_short`), so
+# --short with no visuals flag still has a video to wait for and an ending to close it on. Anything else sends
+# visuals_opt_out, and the visuals worker returns before it makes a video.
+MAKES_VIDEO="no"
+[[ "$VISUALS" != "false" || "$MOTION_CLIPS" != "0" || "$SHORT" == "true" ]] && MAKES_VIDEO="yes"
+
 # ---- The ending: only a run that makes a video can close on one --------------------------
-# Without --short, --visuals, --visuals-auto or --motion-clips the request opts out of visuals, and the visuals worker
-# returns before it closes any video on the ending: a paid run that cannot show what it asked for.
-if [[ -n "$END_CTA" && "$VISUALS" == "false" && "$SHORT" == "false" ]]; then
+# A run that makes no video cannot close on the ending: a paid run that cannot show what it asked for.
+if [[ -n "$END_CTA" && "$MAKES_VIDEO" == "no" ]]; then
   echo "--end-cta needs a run that makes a video (--short, --visuals, --visuals-auto or --motion-clips): this one" >&2
   echo "opts out of visuals, so no video would close on the ending. Nothing was sent." >&2
   exit 1
@@ -793,7 +800,7 @@ if [[ "$WAIT" == "true" ]]; then
   #
   # WHAT TO WAIT FOR: ONE readiness rule, the package's (kitesforu_qa.visual_readiness, #175 round 5).
   # `status` turns terminal when the AUDIO completes; visuals run on a parallel subscriber and finish
-  # later. A run that asked for a video (the script's own --visuals / --visuals-auto / purchase, OR the
+  # later. A run that makes a video (MAKES_VIDEO: --visuals / --visuals-auto / purchase / --short, OR the
   # doc's wants_visuals) is gradeable only when the module says the read is `trustworthy` (the ladder is
   # `ready` and the clips_settled_at stamp is not cleared) AND the same clip fingerprint holds for the
   # settled_clips window across reads. Only that read's hero count is reported. A read the module calls
@@ -834,8 +841,7 @@ if [[ "$WAIT" == "true" ]]; then
   VISUALS_POLL_INTERVAL_S=60
   PROBE_TIMEOUT_S=20
   MAX_CONSECUTIVE_PROBE_FAILURES=3
-  EXPECT_VIDEO="no"
-  [[ "$VISUALS" != "false" || "$MOTION_CLIPS" != "0" ]] && EXPECT_VIDEO="yes"
+  EXPECT_VIDEO="$MAKES_VIDEO"
   # THE PRODUCER'S BY-DESIGN NO-VIDEO REASONS, read once, imported and never copied (#175 round 6). Without
   # them no skip reason ends the wait: the frontend's rule, which waits (to the budget, exit 4) rather than
   # call a retry terminal.
