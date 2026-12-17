@@ -71,13 +71,21 @@ def test_expected_tts_from_logs():
     assert abs(_expected_tts_from_logs(Artifact.from_doc(GOOD)) - 0.06) < 1e-9
 
 
-def test_a_reused_row_is_not_priced():
-    assert abs(_expected_tts_from_logs(Artifact.from_doc(_re_voiced({}))) - 0.025) < 1e-9
+def test_a_reused_row_is_priced_as_the_producers_record_prices_it():
+    """A take reused from an earlier pass was paid for, and the record keeps it (workers sum_tts_cost)."""
+    assert abs(_expected_tts_from_logs(Artifact.from_doc(_re_voiced({}))) - 0.065) < 1e-9
 
 
-def test_a_job_with_reused_rows_and_no_render_count_is_priced_from_its_billed_rows():
-    doc = _re_voiced({"tts_usd_actual": 0.025, "tts_providers": {"inworld": 2500}, "total_usd_estimate": 0.03})
+def test_a_re_voiced_job_whose_record_keeps_its_reused_takes_matches_its_logs():
+    """1 line voiced and 29 reused, 1000 characters each, priced by the record as every row: no issue, and in
+    particular no "provider mismatch" on a job that rendered on the provider it names."""
+    logs = ([{"provider": "inworld", "text_length": 1000, "success": True}]
+            + [{"provider": "inworld", "text_length": 1000, "success": True, "reused": True}] * 29)
+    doc = _re_voiced({"tts_usd_actual": 0.30, "tts_providers": {"inworld": 30000}, "total_usd_estimate": 0.31}, logs)
     assert _failed(doc) == set()
+    assert _failed(_re_voiced({"tts_usd_actual": 0.01, "tts_providers": {"inworld": 1000},
+                               "total_usd_estimate": 0.01}, logs)) == {"tts_actual_matches_logs"}, \
+        "POSITIVE CONTROL: a record that drops the reused takes is short of its logs"
 
 
 def test_a_re_voiced_job_matches_what_its_record_says_it_billed():
@@ -115,13 +123,6 @@ def test_a_re_voiced_job_whose_reused_line_rendered_where_its_record_says_matche
     assert _failed(_re_voiced(_record(1.1248, {"elevenlabs": 6000, "inworld": 2500}, 3), logs)) == set()
 
 
-def test_a_reused_line_billed_for_less_than_its_directed_text_still_bears_out_its_record():
-    """Line 0 re-voiced on openai; line 1 reused, its render billed for 3000 of its 4000 directed
-    characters, as when the provider is not sent a tag. No other inworld render covers the gap."""
-    logs = [{"provider": "openai", "text_length": 2500, "success": True}, _TAKE[1]]
-    assert _failed(_re_voiced(_record(0.0885, {"openai": 4500, "inworld": 3000}, 3), logs)) == set()
-
-
 def test_a_record_with_no_logs_to_check_it_is_not_believed():
     """With no rows the record cannot be checked, so both checks skip, whatever it says."""
     doc = {"job_id": "n", "status": "completed", "costs": _record(1.0998, {"elevenlabs": 6000}, 2)}
@@ -133,6 +134,13 @@ def test_a_re_voiced_record_naming_a_provider_with_no_rate_is_not_checked():
     skipped = _skipped(_re_voiced(_record(0.0866, {"inworld": 8500, "azure": 100}, 3)))
     assert set(skipped) == set(_TTS_CHECKS)
     assert all("no rate: azure" in why for why in skipped.values()), skipped
+
+
+def test_a_record_key_with_no_characters_does_not_stop_the_check():
+    """A provider with no rate is skipped only where the record bills it: at 0 characters it prices nothing, so the
+    60x over-report still fails both checks."""
+    assert _failed(_re_voiced(_record(1.5, {"inworld": 8500, "azure": 0}, 3))) == {
+        "tts_actual_matches_logs", "no_provider_mismatch_overcount"}
 
 
 def test_a_re_voiced_record_short_of_its_own_billed_chars_fails():

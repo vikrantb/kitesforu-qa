@@ -7,10 +7,13 @@ the persisted tts_segment_logs and compare to what was reported — so the fix c
 regress (the harness is the discovery engine: a future change that re-introduces the over-report
 fails here).
 
-A RE-VOICED JOB CANNOT BE CHECKED AGAINST ITS LOGS ALONE. The logs keep the take that shipped, with
-a $0 row for each line it reused from an earlier pass. When costs.tts.meta.renders counts more
-renders than the logs hold billed rows, the record also paid for takes that left no row: a regen's
-replaced or discarded take. Then the expected cost is what the record says it billed
+A TAKE REUSED FROM AN EARLIER PASS IS PAID FOR. The producer's record keeps every take paid for, a
+reused one included (kitesforu-workers job_cost_writer.sum_tts_cost prices every row but a failed
+one), so the logs price a reused row like any other.
+
+A RE-VOICED JOB CANNOT ALWAYS BE CHECKED AGAINST ITS LOGS ALONE. When costs.tts.meta.renders counts
+more renders than the logs hold billed rows, the record also paid for takes that left no row: a
+regen's replaced or discarded take. Then the expected cost is what the record says it billed
 (costs.tts_providers, characters per provider) at the real rates, believed only when it holds, on
 each provider the logs name, what they show was billed there. That still catches a wrong price, and
 a record naming the wrong provider for a take the logs keep. It cannot catch a wrong provider on a
@@ -38,22 +41,10 @@ def _predates_reconcile(art) -> bool:
 
 
 def _is_billed(row) -> bool:
-    """Did a provider bill for this row? Not a failed row, and not a reused take: no provider was
-    called for it, and an earlier pass paid. Mirrors is_billed_render, which kitesforu-workers #3388
-    adds to its job_cost_writer."""
-    return isinstance(row, dict) and row.get("success") is not False and not row.get("reused")
-
-
-def _is_reused(row) -> bool:
-    """Is this row a take reused from an earlier pass? That pass billed its render, on the provider
-    the row names."""
-    return isinstance(row, dict) and row.get("success") is not False and bool(row.get("reused"))
-
-
-# A reused row's text_length is its directed line's length, while the render it reuses was billed
-# for the text that provider was sent, which can be shorter: a tag the provider is not sent. So a
-# record bears out a reused line when it holds this share of the line's characters.
-_LEAST_BILLED_SHARE_OF_A_REUSED_LINE = 0.7
+    """Did a provider bill for this row? Every row but a failed one: a take reused from an earlier
+    pass was paid for there, and the record keeps it. Mirrors kitesforu-workers
+    job_cost_writer.sum_tts_cost."""
+    return isinstance(row, dict) and row.get("success") is not False
 
 
 def _priced(chars_by_provider):
@@ -81,15 +72,6 @@ def _billed_chars_in_logs(art):
     return _chars_by_provider(r for r in art.tts_segment_logs if _is_billed(r))
 
 
-def _chars_the_logs_show_billed(art):
-    """{provider: the fewest characters the run billed there, by the take the logs keep}: every billed
-    row, and each reused line at the least share its render billed."""
-    shown = {p: float(c) for p, c in _billed_chars_in_logs(art).items()}
-    for p, c in _chars_by_provider(r for r in art.tts_segment_logs if _is_reused(r)).items():
-        shown[p] = shown.get(p, 0.0) + c * _LEAST_BILLED_SHARE_OF_A_REUSED_LINE
-    return shown
-
-
 def _expected_tts_from_logs(art):
     """Recompute TTS cost from the REAL provider + chars of each billed row. None if nothing priceable."""
     return _priced(_billed_chars_in_logs(art))
@@ -111,7 +93,7 @@ def _billed_chars_in_record(art):
     if not isinstance(renders, int) or renders <= billed_rows or not isinstance(recorded, dict):
         return None
     chars_by_provider = {str(p).lower(): int(c or 0) for p, c in recorded.items()}
-    shown = _chars_the_logs_show_billed(art)
+    shown = _billed_chars_in_logs(art)
     if any(chars_by_provider.get(p, 0) < c for p, c in shown.items()):
         return None
     return chars_by_provider
@@ -124,7 +106,7 @@ def _expected_tts(art):
     recorded = _billed_chars_in_record(art)
     if recorded is None:
         return _expected_tts_from_logs(art), "logs"
-    unrated = sorted(p for p in recorded if p not in _TTS_RATE)
+    unrated = sorted(p for p, chars in recorded.items() if chars > 0 and p not in _TTS_RATE)
     if unrated:
         skip(f"the record names a provider with no rate: {', '.join(unrated)}")
     return _priced(recorded), "the record's billed chars"
