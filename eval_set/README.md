@@ -76,13 +76,15 @@ python -m kitesforu_qa.prompt_eval judge --run 2026-12-01-baseline --family anth
 ```
 
 For `openai` and `google`, `judge` sends each unanswered packet of that family to the model (`--model`, default
-`gpt-5.4-mini` and `gemini-2.5-flash`): the persona file as the system text, the packet file as the message,
+`gpt-5.4-mini` and `gemini-3.5-flash-lite`): the persona file as the system text, the packet file as the message,
 nothing else. A reply is written only when `unblind` would accept it; a refused reply or a failed call is asked once
 more, then the packet is counted unanswered. An answer already on disk is never asked again, so a run can be
 repeated. It prints the calls, the tokens and the $, priced from the workers checkout's `origin/main` (input from
 `config/model_catalog.csv`, output from `common/pricing.py`) or from `--price-in`/`--price-out`, and refuses a
 model neither prices. `--dry-run` prints the calls and a ceiling (input from characters / 4, every output at the
-16,000-token cap) and sends nothing: log that ceiling to the ledger before the real run. OpenAI needs
+16,000-token cap, and, when every reply is refused, each retry's input grown by the refused reply and its correction)
+and sends nothing: log that ceiling to the ledger before the real run. A call that failed after the provider billed
+it is counted in the $ line; a call that got no usage back (a timeout) is named as tokens unknown. OpenAI needs
 `OPENAI_API_KEY`; Gemini goes through Vertex AI on your gcloud login. The `anthropic` family is not called here:
 `--emit-briefs DIR` writes one self-contained brief per unanswered packet for an in-session agent, which writes its
 answer to the path the brief names.

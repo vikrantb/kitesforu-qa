@@ -24,7 +24,21 @@ OPENAI_CHAT_URL = "https://api.openai.com/v1/chat/completions"
 
 
 class ModelCallError(RuntimeError):
-    """A model call that returned no usable reply: no credential, an HTTP error, or a body with no text."""
+    """A model call that returned no usable reply: no credential, an HTTP error, or a body with no text.
+
+    ``tokens_in`` / ``tokens_out`` are what the provider billed for the failed call: the body's usage when it answered
+    with no text (a reasoning model that spent its whole cap thinking is billed for it), 0 when it answered an HTTP
+    error or was never called, and None when no usage came back with an answer that may have been billed (a timeout,
+    a body that is not JSON)."""
+
+    def __init__(self, message: str, *, tokens_in: int | None = 0, tokens_out: int | None = 0):
+        super().__init__(message)
+        self.tokens_in = tokens_in
+        self.tokens_out = tokens_out
+
+    @property
+    def tokens_unknown(self) -> bool:
+        return self.tokens_in is None or self.tokens_out is None
 
 
 @dataclass(frozen=True)
@@ -60,13 +74,14 @@ def _post(url: str, credential: str, body: dict, timeout: float) -> dict:
         r = requests.post(url, headers={"Authorization": f"Bearer {credential}", "Content-Type": "application/json"},
                           json=body, timeout=timeout)
     except requests.RequestException as exc:
-        raise ModelCallError(f"HTTP request failed ({type(exc).__name__})") from exc
+        raise ModelCallError(f"HTTP request failed ({type(exc).__name__})", tokens_in=None, tokens_out=None) from exc
     if r.status_code != 200:
         raise ModelCallError(f"HTTP {r.status_code}: {r.text[:200]}")
     try:
         return r.json()
     except ValueError as exc:
-        raise ModelCallError(f"returned a body that is not JSON: {r.text[:200]}") from exc
+        raise ModelCallError(f"returned a body that is not JSON: {r.text[:200]}", tokens_in=None,
+                             tokens_out=None) from exc
 
 
 def vertex_gemini_reply(prompt: str, model: str, *, system: str | None = None, max_output_tokens: int = 8000,
@@ -92,11 +107,12 @@ def vertex_gemini_reply(prompt: str, model: str, *, system: str | None = None, m
         text = "".join(p["text"] for p in parts if isinstance(p, dict) and "text" in p and not p.get("thought"))
     except (KeyError, IndexError, TypeError):
         text = ""
+    usage = (data.get("usageMetadata") if isinstance(data, dict) else None) or {}
+    tokens_in = int(usage.get("promptTokenCount") or 0)
+    tokens_out = int(usage.get("candidatesTokenCount") or 0) + int(usage.get("thoughtsTokenCount") or 0)
     if not text:
-        raise ModelCallError(f"returned no text: {str(data)[:200]}")
-    usage = data.get("usageMetadata") or {}
-    return ModelReply(text=text, tokens_in=int(usage.get("promptTokenCount") or 0),
-                      tokens_out=int(usage.get("candidatesTokenCount") or 0) + int(usage.get("thoughtsTokenCount") or 0))
+        raise ModelCallError(f"returned no text: {str(data)[:200]}", tokens_in=tokens_in, tokens_out=tokens_out)
+    return ModelReply(text=text, tokens_in=tokens_in, tokens_out=tokens_out)
 
 
 def openai_chat_reply(messages: list[dict], model: str, *, max_completion_tokens: int,
@@ -114,11 +130,11 @@ def openai_chat_reply(messages: list[dict], model: str, *, max_completion_tokens
         text = data["choices"][0]["message"]["content"] or ""
     except (KeyError, IndexError, TypeError):
         text = ""
+    usage = (data.get("usage") if isinstance(data, dict) else None) or {}
+    tokens_in, tokens_out = int(usage.get("prompt_tokens") or 0), int(usage.get("completion_tokens") or 0)
     if not text:
-        raise ModelCallError(f"returned no text: {str(data)[:200]}")
-    usage = data.get("usage") or {}
-    return ModelReply(text=text, tokens_in=int(usage.get("prompt_tokens") or 0),
-                      tokens_out=int(usage.get("completion_tokens") or 0))
+        raise ModelCallError(f"returned no text: {str(data)[:200]}", tokens_in=tokens_in, tokens_out=tokens_out)
+    return ModelReply(text=text, tokens_in=tokens_in, tokens_out=tokens_out)
 
 
 def parse_json_reply(text: str) -> Any | None:

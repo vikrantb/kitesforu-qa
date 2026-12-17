@@ -35,7 +35,8 @@ from .packets import RESTATEMENT
 from .unblind import AnswerError, unblind_answers
 
 API_FAMILIES = ("openai", "google")
-DEFAULT_MODELS = {"openai": "gpt-5.4-mini", "google": "gemini-2.5-flash"}
+#: Each is a model the workers' catalog prices and has not retired (rule 01: an eol_date drops a row).
+DEFAULT_MODELS = {"openai": "gpt-5.4-mini", "google": "gemini-3.5-flash-lite"}
 #: A verdict on every output, plus the thinking tokens a reasoning model bills inside the same cap.
 MAX_ANSWER_TOKENS = 16000
 CALL_TIMEOUT_S = 300
@@ -43,6 +44,9 @@ CALL_TIMEOUT_S = 300
 ATTEMPTS = 2
 #: The dry run's input estimate only; a real run counts the tokens the provider reports.
 CHARS_PER_TOKEN = 4
+#: A retry's correction quotes at most this much of why the reply was refused, so what a retry adds to the first
+#: ask's input is bounded: the refused reply (at most the output cap) and the correction.
+REFUSAL_QUOTE_CHARS = 800
 REPO_ROOT = Path(__file__).resolve().parents[3]
 PERSONAS_DIR = REPO_ROOT / "hero_users" / "personas"
 
@@ -88,13 +92,16 @@ class PendingPacket:
 
 @dataclass(frozen=True)
 class Asked:
-    """One packet's outcome: answered when ``refusal`` is None, else why nothing was written."""
+    """One packet's outcome: answered when ``refusal`` is None, else why nothing was written. ``tokens_in`` and
+    ``tokens_out`` count every call the provider reported usage for, a failed one included; ``calls_unmetered`` are
+    calls that got no usage back with an answer that may have been billed (a timeout)."""
 
     packet_id: str
     calls: int
     tokens_in: int
     tokens_out: int
     refusal: str | None
+    calls_unmetered: int = 0
 
 
 def persona_file(name: str, personas_dir: Path = PERSONAS_DIR) -> Path:
@@ -185,9 +192,16 @@ def refusal_correction(refusal: str, reply_text: str) -> str:
         json.loads(reply_text.strip())
     except json.JSONDecodeError as exc:
         detail = f" (JSON error: {exc})"
-    return (f"Your reply above was refused: {refusal}{detail}. Reply again with exactly one valid JSON object in the "
+    why = f"{refusal}{detail}"[:REFUSAL_QUOTE_CHARS]
+    return (f"Your reply above was refused: {why}. Reply again with exactly one valid JSON object in the "
             "packet's answer_shape, and nothing else. Every list holds plain strings: quote a line and say why inside "
             "one string.")
+
+
+def retry_added_tokens() -> int:
+    """The most input tokens a retry adds to the first ask's: the refused reply, which is at most the output cap, and
+    the correction (characters / :data:`CHARS_PER_TOKEN`)."""
+    return MAX_ANSWER_TOKENS + math.ceil((len(refusal_correction("", "{}")) + REFUSAL_QUOTE_CHARS) / CHARS_PER_TOKEN)
 
 
 def _reply(family: str, model: str, pending: PendingPacket, credential: str,
@@ -222,7 +236,7 @@ def _write_answer(path: Path, answer: dict) -> None:
 
 def ask_judge(pending: PendingPacket, run_dir: Path, family: str, model: str, credential: str) -> Asked:
     """Ask ``model`` for ``pending``'s answer, at most :data:`ATTEMPTS` times; write the first one unblind accepts."""
-    calls = tokens_in = tokens_out = 0
+    calls = tokens_in = tokens_out = unmetered = 0
     refusal: str | None = "never asked"
     refused: tuple[str, str] | None = None
     for _ in range(ATTEMPTS):
@@ -231,6 +245,11 @@ def ask_judge(pending: PendingPacket, run_dir: Path, family: str, model: str, cr
             reply = _reply(family, model, pending, credential, refused)
         except ModelCallError as exc:
             refusal = f"call failed: {exc}"
+            if exc.tokens_unknown:
+                unmetered += 1
+            else:
+                tokens_in += exc.tokens_in or 0
+                tokens_out += exc.tokens_out or 0
             continue
         tokens_in += reply.tokens_in
         tokens_out += reply.tokens_out
@@ -242,7 +261,7 @@ def ask_judge(pending: PendingPacket, run_dir: Path, family: str, model: str, cr
             _write_answer(answer_path(run_dir, pending.packet_id), {**answer, "judged_by": {"family": family,
                                                                                            "model": model}})
             break
-    return Asked(pending.packet_id, calls, tokens_in, tokens_out, refusal)
+    return Asked(pending.packet_id, calls, tokens_in, tokens_out, refusal, unmetered)
 
 
 def answer_packets(run_dir: Path, family: str, model: str, pending: list[PendingPacket], *,
@@ -277,11 +296,14 @@ def write_briefs(run_dir: Path, pending: list[PendingPacket], briefs_dir: Path) 
 
 def render_plan(run: str, family: str, model: str, lines: list[dict], pending: list[PendingPacket],
                 prices: JudgePrices, *, dry_run: bool) -> str:
-    """What a run will send and its estimate: input from characters, output at the cap, so the $ is a ceiling."""
+    """What a run will send and its estimate: input from characters, output at the cap, so the $ is a ceiling. When
+    every reply is refused, each retry resends the first ask with the refused reply and a correction after it."""
     n = len(pending)
     tokens_in = math.ceil(sum(p.characters for p in pending) / CHARS_PER_TOKEN)
     tokens_out = n * MAX_ANSWER_TOKENS
     usd = prices.usd(tokens_in, tokens_out)
+    retries = ATTEMPTS - 1
+    refused_usd = prices.usd(ATTEMPTS * tokens_in + retries * n * retry_added_tokens(), ATTEMPTS * tokens_out)
     return "\n".join([
         f"run {run}, family {family}, model {model}: {len(lines)} packet(s) for this family, "
         f"{len(lines) - n} answered already, {n} to ask",
@@ -289,8 +311,8 @@ def render_plan(run: str, family: str, model: str, lines: list[dict], pending: l
         f"price out ${prices.output.usd_per_million:.2f} per 1M tokens: {prices.output.source}",
         f"{'dry run, nothing sent' if dry_run else 'estimate'}: {n} call(s); input ~{tokens_in:,} tokens "
         f"(characters / {CHARS_PER_TOKEN}); output at most {tokens_out:,} tokens ({MAX_ANSWER_TOKENS:,} a call) "
-        f"-> at most ${usd:.4f}; up to {n * ATTEMPTS} call(s) and ${usd * ATTEMPTS:.4f} if every first reply is "
-        f"refused",
+        f"-> at most ${usd:.4f}; up to {n * ATTEMPTS} call(s) and ${refused_usd:.4f} if every reply is refused "
+        f"(each retry resends the refused reply, at most {retry_added_tokens():,} tokens more)",
     ]) + "\n"
 
 
@@ -298,13 +320,17 @@ def render_outcome(asked: list[Asked], prices: JudgePrices) -> str:
     """Each packet's outcome, then the calls, tokens and $ the run spent at ``prices``."""
     out = []
     for a in asked:
-        tokens = f"{a.calls} call(s), tokens in {a.tokens_in:,} out {a.tokens_out:,}"
+        tokens = f"{a.calls} call(s), tokens in {a.tokens_in:,} out {a.tokens_out:,}" + (
+            f", {a.calls_unmetered} call(s) tokens unknown" if a.calls_unmetered else "")
         out.append(f"{a.packet_id} answered: {tokens}" if a.refusal is None
                    else f"{a.packet_id} unanswered, nothing written: {tokens}; {a.refusal[:300]}")
     tokens_in, tokens_out = sum(a.tokens_in for a in asked), sum(a.tokens_out for a in asked)
+    unmetered = sum(a.calls_unmetered for a in asked)
     unanswered = [a.packet_id for a in asked if a.refusal is not None]
     out.append(f"calls {sum(a.calls for a in asked)}, tokens in {tokens_in:,} out {tokens_out:,} -> "
-               f"${prices.usd(tokens_in, tokens_out):.4f} at the prices above; answered "
-               f"{len(asked) - len(unanswered)}, unanswered {len(unanswered)}"
+               f"${prices.usd(tokens_in, tokens_out):.4f} at the prices above"
+               + (f", plus {unmetered} call(s) whose tokens are unknown (no usage came back; each may have been "
+                  f"billed)" if unmetered else "")
+               + f"; answered {len(asked) - len(unanswered)}, unanswered {len(unanswered)}"
                + (f": {', '.join(unanswered)}" if unanswered else ""))
     return "\n".join(out) + "\n"

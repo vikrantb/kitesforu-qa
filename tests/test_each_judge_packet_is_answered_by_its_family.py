@@ -7,9 +7,13 @@ from __future__ import annotations
 
 import base64
 import json
+import math
+import os
+import re
 import subprocess
 import sys
 import threading
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -244,6 +248,111 @@ def test_a_failed_call_counts_as_an_attempt(tmp_path, monkeypatch, credentials, 
     google = [line for line in manifest(run_dir) if line["family"] == "google"]
     assert len(fake.sent) == 2 * len(google)
     assert len(list((run_dir / "answers").glob("*.json"))) == len(google)
+
+
+def _billed_payload(url: str, body: dict, text: str, tokens_out: int) -> tuple[dict, int, int]:
+    """A 200 reply carrying ``text`` and the usage a provider bills for it: the request's text at
+    ``CHARS_PER_TOKEN`` characters a token in, ``tokens_out`` out (as Gemini thoughts, which bill as output)."""
+    if url == OPENAI:
+        chars = sum(len(m["content"]) for m in body["messages"])
+        tokens_in = math.ceil(chars / judging.CHARS_PER_TOKEN)
+        return ({"choices": [{"message": {"content": text}}],
+                 "usage": {"prompt_tokens": tokens_in, "completion_tokens": tokens_out}}, tokens_in, tokens_out)
+    chars = sum(len(p["text"]) for turn in body["contents"] for p in turn["parts"])
+    chars += sum(len(p["text"]) for p in (body.get("systemInstruction") or {}).get("parts", []))
+    tokens_in = math.ceil(chars / judging.CHARS_PER_TOKEN)
+    return ({"candidates": [{"content": {"parts": [{"text": text}] if text else []}}],
+             "usageMetadata": {"promptTokenCount": tokens_in, "candidatesTokenCount": 0,
+                               "thoughtsTokenCount": tokens_out}}, tokens_in, tokens_out)
+
+
+@pytest.mark.parametrize("family", ["openai", "google"])
+def test_the_refused_ceiling_holds_when_every_reply_fills_the_cap_and_is_refused(tmp_path, monkeypatch, credentials,
+                                                                                 capsys, family):
+    """The dry run's "if every reply is refused" $ is a ceiling: the retry resends the refused reply, so a reply that
+    fills the output cap and is refused twice bills more input than two first asks."""
+    fixtures, run_dir = make_run(tmp_path)
+    capsys.readouterr()
+    assert judge(fixtures, family, "--dry-run") == 0
+    ceiling = float(re.search(r"and \$([0-9.]+) if every (?:first )?reply is refused", capsys.readouterr().out).group(1))
+
+    prose_at_the_cap = "x" * (judging.MAX_ANSWER_TOKENS * judging.CHARS_PER_TOKEN)
+    billed: list[tuple[int, int]] = []
+
+    def respond(url, body, attempt):
+        reply, tokens_in, tokens_out = _billed_payload(url, body, prose_at_the_cap, judging.MAX_ANSWER_TOKENS)
+        billed.append((tokens_in, tokens_out))
+        return 200, reply
+
+    FakeModels(monkeypatch, respond)
+    assert judge(fixtures, family) == 1, "every reply is prose, so every packet is unanswered"
+    n = len([line for line in manifest(run_dir) if line["family"] == family])
+    assert len(billed) == judging.ATTEMPTS * n
+    spent = sum(tokens_in * 1.0 + tokens_out * 2.0 for tokens_in, tokens_out in billed) / 1_000_000  # PRICES
+    assert spent <= ceiling, f"billed ${spent:.4f} over the printed ceiling ${ceiling:.4f}"
+
+
+@pytest.mark.parametrize("family", ["openai", "google"])
+def test_a_billed_reply_with_no_text_is_counted_in_the_spend_line(tmp_path, monkeypatch, credentials, capsys, family):
+    """A reasoning model that spends its whole cap thinking answers HTTP 200 with usage and no text: it is billed, so
+    its tokens are in the outcome's $."""
+    fixtures, run_dir = make_run(tmp_path)
+
+    def respond(url, body, attempt):
+        reply, _, _ = _billed_payload(url, body, "", judging.MAX_ANSWER_TOKENS)
+        reply.get("usage", {})["prompt_tokens"] = 100
+        reply.get("usageMetadata", {})["promptTokenCount"] = 100
+        return 200, reply
+
+    FakeModels(monkeypatch, respond)
+    capsys.readouterr()
+    assert judge(fixtures, family) == 1
+    out = capsys.readouterr().out
+    calls = judging.ATTEMPTS * len([line for line in manifest(run_dir) if line["family"] == family])
+    usd = (100 * calls * 1.0 + judging.MAX_ANSWER_TOKENS * calls * 2.0) / 1_000_000
+    assert (f"calls {calls}, tokens in {100 * calls:,} out {judging.MAX_ANSWER_TOKENS * calls:,} -> ${usd:.4f}"
+            in out), out
+    assert "unknown" not in out
+
+
+def test_a_call_with_no_answer_is_named_as_tokens_unknown(tmp_path, monkeypatch, credentials, capsys):
+    """A timeout may have been billed and reports no usage: the outcome says so rather than pricing it at $0."""
+    fixtures, run_dir = make_run(tmp_path)
+
+    def time_out(adapter, request, **kwargs):
+        raise requests.exceptions.ReadTimeout("synthetic timeout")
+
+    monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", time_out)
+    capsys.readouterr()
+    assert judge(fixtures, "openai") == 1
+    out = capsys.readouterr().out
+    calls = judging.ATTEMPTS * len([line for line in manifest(run_dir) if line["family"] == "openai"])
+    assert f"calls {calls}, tokens in 0 out 0 -> $0.0000 at the prices above, plus {calls} call(s) whose tokens are " \
+           "unknown" in out, out
+    assert "2 call(s) tokens unknown" in out
+
+
+def _workers_checkout_for_prices() -> Path:
+    """The kitesforu-workers checkout whose ``origin/main`` prices the judges: ``KFU_WORKERS_REPO``, else the sibling
+    checkout. SKIP only when neither exists; FAIL when the variable names a path that is not a checkout."""
+    explicit = os.environ.get("KFU_WORKERS_REPO")
+    repo = Path(explicit) if explicit else REPO_ROOT.parent / "kitesforu-workers"
+    if not (repo / ".git").exists():
+        if explicit:
+            pytest.fail(f"KFU_WORKERS_REPO={explicit} is not a git checkout")
+        pytest.skip("no kitesforu-workers checkout beside this one (set KFU_WORKERS_REPO): SKIPPED, not passed")
+    return repo
+
+
+@pytest.mark.parametrize("family", judging.API_FAMILIES)
+def test_each_default_judge_is_one_the_producer_prices_and_has_not_retired(family):
+    """A default the workers' catalog retired cannot be priced, so its --dry-run prints no ceiling at all."""
+    prices = judge_prices(judging.DEFAULT_MODELS[family], workers_repo=_workers_checkout_for_prices())
+    row = re.search(r"row enabled=(\w*), eol_date=([0-9-]+|none)", prices.input.source)
+    assert row, prices.input.source
+    enabled, eol = row.groups()
+    assert enabled == "true", prices.input.source
+    assert eol == "none" or date.fromisoformat(eol) > date.today(), prices.input.source
 
 
 def test_a_dry_run_sends_nothing(tmp_path, monkeypatch, capsys):
