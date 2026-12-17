@@ -2,6 +2,21 @@
 
 Per Tenet 7 (cost transparency): every change affecting per-unit cost is documented here.
 
+## 2026-12-16 — story_judge judges a script a Google model wrote with gpt-5.4-mini rather than refusing it (at most ~$0.0759 a judged Google-written job, against $0 refused on this stack and at most ~$0.0416 on Gemini Flash before it; every other job unchanged)
+
+**Files:** `scripts/story_judge.py`, `tests/test_a_judge_never_grades_its_own_familys_writing.py`,
+`tests/test_a_dry_run_renders_the_brief_and_calls_no_model.py`, `tests/test_each_judge_packet_is_answered_by_its_family.py`,
+this entry.
+
+**What a run buys.** Without `--model`, a job is judged by the first of gemini-2.5-flash and gpt-5.4-mini whose family
+wrote none of its script, so a Google-written script makes story_judge's two calls (`classify()`, then the judge) on
+gpt-5.4-mini at $0.75/$4.50 per 1M tokens, with the same 8,000-token output cap as the Gemini path. On a synthetic
+8,000-character transcript (characters / 4: the classify prompt 7,038 characters, the largest rubric's judge prompt
+13,710) the two calls cost at most ~$0.0759 (input ~$0.0039, both outputs at the cap ~$0.0720), against ~$0.0416 on
+gemini-2.5-flash ($0.30/$2.50). The stack's same-family rule refused these jobs at $0; before it, Gemini judged them
+for its own family. Every other job is still judged by gemini-2.5-flash, and `--model` is never swapped.
+**Pricing-page implication:** none. No product's per-unit cost moves; this records what the QA judge buys.
+
 ## 2026-12-16 — the prompt eval's google judge defaults to a model the workers price, and its ceiling and spend line count a retry's resent reply and a billed reply with no text (COST-NEUTRAL per call; the printed refused-reply ceiling rises ~$0.012 a packet on gpt-5.4-mini, ~$0.005 on gemini-3.5-flash-lite)
 
 **Files:** `src/kitesforu_qa/prompt_eval/judging.py`, `src/kitesforu_qa/model_replies.py`, `eval_set/README.md`,

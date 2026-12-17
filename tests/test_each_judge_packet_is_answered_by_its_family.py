@@ -447,6 +447,17 @@ def test_story_judge_sends_the_request_it_always_sent(monkeypatch, capsys):
     assert "judge HTTP 500: backend down" in capsys.readouterr().err
 
 
+def test_story_judge_asks_an_openai_judge_through_the_openai_door(monkeypatch):
+    """The judge chosen for a script a Google model wrote: the request goes to OpenAI, with the Gemini path's cap."""
+    monkeypatch.setenv("OPENAI_API_KEY", "test-openai-credential")
+    fake = FakeModels(monkeypatch, lambda url, body, attempt: (200, payload(url, '{"overall": 3}')))
+    assert story_judge.call_judge("judge this, as JSON", "gpt-5.4-mini") == {"overall": 3}
+    (url, headers, body), = fake.sent
+    assert url == OPENAI and headers["Authorization"] == "Bearer test-openai-credential"
+    assert body == {"model": "gpt-5.4-mini", "messages": [{"role": "user", "content": "judge this, as JSON"}],
+                    "max_completion_tokens": 8000, "response_format": {"type": "json_object"}}
+
+
 def test_the_vlm_openai_leg_goes_through_the_one_openai_door(tmp_path, monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", "test-openai-credential")
     image = tmp_path / "frame.png"

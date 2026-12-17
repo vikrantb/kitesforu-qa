@@ -89,7 +89,8 @@ def test_with_jobs_it_reads_each_doc_and_says_which_the_family_rule_refuses(no_m
             return type("Snap", (), {"exists": doc is not None, "to_dict": lambda _s: doc})()
 
     monkeypatch.setattr(firestore, "Client", lambda *a, **k: _Db())
-    rc = story_judge.main(["--dry-run", "job-gemini", "job-openai", "job-absent", "job-unscripted"])
+    rc = story_judge.main(["--dry-run", "job-gemini", "job-openai", "job-absent", "job-unscripted",
+                           "--model", "gemini-2.5-flash"])
     out = capsys.readouterr().out
     assert rc == 2, "a job the rule refuses must fail the dry run as it fails the real one"
     assert reads == ["job-gemini", "job-openai", "job-absent", "job-unscripted"]
@@ -97,6 +98,11 @@ def test_with_jobs_it_reads_each_doc_and_says_which_the_family_rule_refuses(no_m
     assert "job-open: gemini-2.5-flash may judge it" in out
     assert "job-abse: not found" in out
     assert "job-unsc: no script text" in out, "judge_job stops on no script before the family check; so must this"
+
+    reads.clear()
+    assert story_judge.main(["--dry-run", "job-gemini", "job-openai"]) == 0
+    out = capsys.readouterr().out
+    assert "job-gemi: gpt-5.4-mini may judge it" in out and "job-open: gemini-2.5-flash may judge it" in out
 
 
 def test_the_cli_dry_run_exits_0_with_no_credentials_and_no_network():

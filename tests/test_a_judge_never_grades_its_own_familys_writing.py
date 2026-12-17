@@ -1,9 +1,10 @@
-"""story_judge refuses a judge model of the family that wrote the script, before any model call.
+"""story_judge never has a script judged by a model of the family that wrote it, and checks before any model call.
 
 Every persona file declared `model_family_must_differ_from_generator: true` and no code read it, while the producer
 routes script writing across three families and the judge's default is Gemini: a Gemini-written script was graded by
 Gemini. The writer is read from the job doc (`kitesforu_qa.script_writer`) and the rule holds for every reviewer, the
-default critic included, so it is code rather than a per-persona key. Every doc here is synthetic.
+default critic included, so it is code rather than a per-persona key. Without --model, a script a Google model wrote is
+judged by the OpenAI judge rather than by no one. Every doc here is synthetic.
 """
 from __future__ import annotations
 
@@ -96,7 +97,27 @@ class TestTheRefusal:
         why = story_judge.same_family_refusal(story_judge.DEFAULT_JUDGE_MODEL, _doc(
             model_served="gemini-2.5-flash-lite", model_served_provider="google"))
         assert "google model wrote this script" in why and "gemini-2.5-flash-lite" in why
-        assert "Google models on Vertex only" in why, "the refusal must say no --model here can be independent"
+
+
+class TestTheJudgeIsOfAnotherFamily:
+    def test_a_script_a_google_model_wrote_is_judged_by_the_openai_judge(self):
+        doc = _doc(model_served="gemini-2.5-flash-lite", model_served_provider="google")
+        assert story_judge.judge_for(doc, None) == ("gpt-5.4-mini", "")
+
+    def test_any_other_script_is_judged_by_the_default(self):
+        for served in ("gpt-4.1-mini", "claude-sonnet-4-6"):
+            assert story_judge.judge_for(_doc(model_served=served), None) == (story_judge.DEFAULT_JUDGE_MODEL, "")
+
+    def test_a_script_both_judges_families_wrote_is_refused(self):
+        judge, why = story_judge.judge_for(_doc(
+            model_served="gemini-2.5-flash-lite", expansion_model_served="gpt-4.1-mini"), None)
+        assert judge is None and "no judge story_judge can call is independent" in why
+
+    def test_an_asked_for_model_is_held_to_the_rule_and_never_swapped(self):
+        doc = _doc(model_served="gemini-2.5-flash-lite", model_served_provider="google")
+        judge, why = story_judge.judge_for(doc, "gemini-2.5-pro")
+        assert judge is None and "pass a --model of another family, or none" in why
+        assert story_judge.judge_for(doc, "gpt-4.1") == ("gpt-4.1", "")
 
     def test_another_familys_script_is_allowed(self):
         assert story_judge.same_family_refusal("gemini-2.5-flash", _doc(
@@ -145,8 +166,24 @@ class TestTheCli:
         judged = []
         monkeypatch.setattr(story_judge, "classify", lambda *a, **k: ("fiction", "story"))
         monkeypatch.setattr(story_judge, "call_judge", lambda *a, **k: judged.append(1) or {"overall": 4})
-        rc = story_judge.main(["job-g", "job-o"])
+        rc = story_judge.main(["job-g", "job-o", "--model", "gemini-2.5-flash"])
         err = capsys.readouterr().err
         assert rc == 2
         assert "REFUSED job-g: the judge model gemini-2.5-flash is a google model" in err
         assert "REFUSED 1 of 2 job(s)" in err and len(judged) == 1
+
+    def test_without_a_model_every_job_is_judged_by_a_family_that_did_not_write_it(self, monkeypatch, capsys):
+        from google.cloud import firestore
+
+        db = _FakeDb({"job-g": _doc(model_served="gemini-2.5-flash-lite", model_served_provider="google"),
+                      "job-o": _doc(model_served="gpt-4.1-mini", model_served_provider="openai")})
+        monkeypatch.setattr(firestore, "Client", lambda *a, **k: db)
+        asked = []
+        monkeypatch.setattr(story_judge, "classify", lambda t, topic, model: asked.append(("classify", model))
+                            or ("fiction", "story"))
+        monkeypatch.setattr(story_judge, "call_judge", lambda prompt, model: asked.append(("judge", model))
+                            or {"overall": 4})
+        assert story_judge.main(["job-g", "job-o"]) == 0
+        assert asked == [("classify", "gpt-5.4-mini"), ("judge", "gpt-5.4-mini"),
+                         ("classify", "gemini-2.5-flash"), ("judge", "gemini-2.5-flash")]
+        assert "judge=gpt-5.4-mini" in capsys.readouterr().out
