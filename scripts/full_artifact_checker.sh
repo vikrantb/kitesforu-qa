@@ -4,6 +4,7 @@
 # in pipeline order, printing PASS/FAIL/INFO per step. $0 (reads + local ffmpeg). Usage: <job_id>
 set -u
 J="${1:?usage: full_artifact_checker.sh <job_id>}"
+QA_SCRIPTS="$(cd "$(dirname "$0")" && pwd)"
 cd "$(dirname "$0")/../.." || exit 2
 W=/tmp/checker_$J; mkdir -p $W
 echo "═══ STEP-BY-STEP CHECKER — job $J ═══"
@@ -52,6 +53,7 @@ print(f"              av_content_sync stamp={json.dumps(acs)[:100] if acs else '
 url = str(v.get("video_url") or "")
 print(f"[6 surfacing] video_url={'https OK' if url.startswith('http') else repr(url[:40])} :: {ok(url.startswith('http'))}")
 open(f"{W}/url", "w").write(url)
+json.dump(clips, open(f"{W}/clips.json", "w"), default=str)  # step 9's edge arm exempts footage by them
 PY
 
 URL=$(cat $W/url 2>/dev/null)
@@ -68,30 +70,24 @@ print(f\"[8 streams]   video={v:.2f}s audio={a:.2f}s delta={abs(v-a):.2f}s :: {'
 
 # 9. FRAMES — two-arm void census + the typography caveat (eyes required for dark frames)
 mkdir -p $W/f && ffmpeg -loglevel error -i $W/v.mp4 -vf fps=1/5 $W/f/f_%03d.png -y
-python3 - "$W" <<'PY'
-import sys, glob
+python3 - "$W" "$QA_SCRIPTS" <<'PY'
+import sys, glob, json, os
 from PIL import Image
 import numpy as np
-W = sys.argv[1]
+W, QA_SCRIPTS = sys.argv[1], sys.argv[2]
 ps = sorted(glob.glob(f"{W}/f/f_*.png")); n = len(ps)
 void = []
 for p in ps:
     g = np.asarray(Image.open(p).convert("L"), dtype=np.float32)
     if g.mean() < 15 and float((g > 40).mean())*100 < 2 and float((g > 150).mean())*100 < 0.08:
         void.append(p.split("/")[-1])
-# 9b. EDGE-TEXT arm (acceptance_gate probe C, per-frame): bright text pixels hugging the
-# outermost columns = a label/callout clipped off-frame (witness 7171699f f_004:
-# "Summer heat pushes lattice outward" rendered "mmer heat..."). Computable — no eyes needed.
-edge = []
-for p in ps:
-    g = np.asarray(Image.open(p).convert("L"), dtype=np.float32)
-    # >=12 bright pixels in the outer 3 columns/rows = real content touching the
-    # frame edge (LEFT/RIGHT witness 7171699f f_004 = 28px; TOP/BOTTOM witness
-    # 4d41320d f_001 = 517/908px — the clipped hook composite the eye pass caught
-    # while the left/right-only arm passed it; every clean frame measures 0).
-    if (int((g[:, :3] >= 200).sum()) >= 12 or int((g[:, -3:] >= 200).sum()) >= 12
-            or int((g[:3, :] >= 200).sum()) >= 12 or int((g[-3:, :] >= 200).sum()) >= 12):
-        edge.append(p.split("/")[-1])
+# 9b. EDGE arm: acceptance_gate's own pixel invariants (B: bands, C: content cut by the frame edge),
+# never a copy of them. They run on the gate's own frames (its fps, which its frame-to-clip mapping
+# assumes) with the job's clips, so footage is exempt exactly as the gate exempts it.
+sys.path.insert(0, QA_SCRIPTS)
+import acceptance_gate as gate
+clips = json.load(open(f"{W}/clips.json")) if os.path.exists(f"{W}/clips.json") else []
+edge = gate._pixel_invariants(gate._extract_frames(f"{W}/v.mp4", f"{W}/gate_frames"), clips)
 # 9c. HALF-FRAME DEAD ZONE (witness 4d41320d f_007/f_008: content crammed in the
 # top 40-50%, bottom half of the 9:16 canvas empty for ~10s — the whole-frame void
 # census passes it; measured: bottom-half mean 9 on the witnesses, 31-105 clean).
@@ -103,7 +99,9 @@ for p in ps:
         halfdead.append(p.split("/")[-1])
 print(f"[9 frames]    n={n} three-arm-void={len(void)} :: {'PASS' if not void else 'EYES-REQUIRED'}")
 print(f"              bottom-half-dead={len(halfdead)} {halfdead[:4]} :: {'PASS' if len(halfdead) <= max(1, n//5) else 'WARN'}")
-print(f"              edge-text-clip={len(edge)} {edge[:4]} :: {'PASS' if not edge else 'FAIL'}")
+print(f"              edge (acceptance_gate B+C)={len(edge)} issue(s) :: {gate._verdict(edge)}")
+for issue in edge:
+    print(f"                {issue['sev']}: {issue['msg']}")
 if void: print(f"              flagged (may be legible dark type — LOOK before concluding): {void[:6]}")
 PY
 

@@ -32,7 +32,7 @@ def test_segment_text_preview_fallback():
 
 def test_educational_genre_gets_explainer_checks():
     ids = {c.id for c in checks_for(genre="educational")}
-    assert "explainer.has_example" in ids, "educational must alias to explainer"
+    assert "explainer.terms_explained_before_use" in ids, "educational must alias to explainer"
 
 
 def test_silent_host_labels_pass_spoken_leak_fails():

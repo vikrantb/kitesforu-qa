@@ -3,7 +3,8 @@
 Rank is normalised per packet: position / (outputs - 1), so 0 is best and 1 is worst whatever the packet's size.
 Only typical users' (verdict) answers score; experts' answers contribute defects. The noise band of a row is the
 largest spread between two samples of the same arm on it: the most a row moves when nothing but the sample changes.
-Every number is reported with its n.
+A labeller's (restatement) answers are checked against :mod:`.restatement`'s definition and reported by
+:mod:`.restatement_report`. Every number is reported with its n.
 """
 from __future__ import annotations
 
@@ -13,7 +14,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from statistics import mean
 
-from .packets import DEFECTS, VERDICT
+from .packets import DEFECTS, RESTATEMENT, VERDICT
+from .restatement import TurnLabelError, read_turn_labels
+from .restatement_report import Labelling, build_restatement_report, render_restatement_report
 
 
 class AnswerError(ValueError):
@@ -30,6 +33,9 @@ class Judgement:
     family: str
     rank: float
     keep_listening: bool
+    lost_points: int | None = None      # lines quoted in lost_at; None when the answer has no lost_at
+    answered: int | None = None         # questions answered from this output; None when no questions were asked
+    asked: int | None = None
 
 
 def read_answers(answers_dir: Path) -> list[dict]:
@@ -51,10 +57,11 @@ def read_answers(answers_dir: Path) -> list[dict]:
 def _check_labels(packet_id: str, entries: object, labels: set[str]) -> dict[str, dict]:
     if not isinstance(entries, list) or not all(isinstance(e, dict) for e in entries):
         raise AnswerError(f"{packet_id}: per_output must be a list of objects")
-    by_label = {e.get("label"): e for e in entries}
+    # str(): a label a judge wrote as a list or an object is refused below as a wrong label, not a crash.
+    by_label = {str(e.get("label")): e for e in entries}
     if set(by_label) != labels or len(entries) != len(labels):
         raise AnswerError(f"{packet_id}: per_output must cover each label once: "
-                          f"got {sorted(map(str, by_label))}, want {sorted(labels)}")
+                          f"got {sorted(by_label)}, want {sorted(labels)}")
     return by_label
 
 
@@ -68,11 +75,42 @@ def true_or_false(value: object) -> bool | None:
     return None
 
 
-def unblind_answers(key: dict, answers: list[dict]) -> tuple[list[Judgement], list[dict], set[str]]:
-    """The verdict judgements, the defect reports, and the answered packet ids. Refuses any malformed answer."""
+def _listening_record(packet_id: str, label: str, item: dict, asked: int) -> tuple[int | None, int | None]:
+    """(lines where the judge got lost, questions answered) for one output; None where the answer carries neither."""
+    lost = item.get("lost_at")
+    if lost is not None and not isinstance(lost, list):
+        raise AnswerError(f"{packet_id}: lost_at for {label} must be a list")
+    if not asked:
+        return (None if lost is None else len(lost)), None
+    replies = item.get("answers")
+    if not isinstance(replies, list) or len(replies) != asked:
+        raise AnswerError(f"{packet_id}: answers for {label} must hold one entry per question ({asked})")
+    answered = sum(1 for r in replies if isinstance(r, str) and r.strip())
+    return (None if lost is None else len(lost)), answered
+
+
+def _labellings(packet_id: str, entry: dict, per_output: dict[str, dict]) -> list[Labelling]:
+    """A labeller's turn labels for each output of its packet, checked against the definition."""
+    found = []
+    for label, item in per_output.items():
+        source = entry["labels"][label]
+        try:
+            labels = read_turn_labels(item.get("turns"), len(source["turn_words"]))
+        except TurnLabelError as exc:
+            raise AnswerError(f"{packet_id}: {label}: {exc}") from exc
+        found.append(Labelling(entry["row"], source["arm"], source["sample"], entry["family"],
+                               tuple(t.label for t in labels), tuple(source["turn_words"])))
+    return found
+
+
+def unblind_answers(key: dict, answers: list[dict]) -> tuple[list[Judgement], list[dict], set[str],
+                                                             list[Labelling]]:
+    """The verdict judgements, the defect reports, the answered packet ids and the labellers' turn labels. Refuses
+    any malformed answer."""
     judgements: list[Judgement] = []
     defects: list[dict] = []
     answered: set[str] = set()
+    labellings: list[Labelling] = []
     errors: list[str] = []
     for answer in answers:
         packet_id = str(answer.get("packet_id"))
@@ -84,6 +122,8 @@ def unblind_answers(key: dict, answers: list[dict]) -> tuple[list[Judgement], li
                 raise AnswerError(f"{packet_id}: answered twice")
             labels = entry["labels"]
             per_output = _check_labels(packet_id, answer.get("per_output"), set(labels))
+            if entry["role"] == RESTATEMENT:
+                labellings += _labellings(packet_id, entry, per_output)
             if entry["role"] == VERDICT:
                 ranking = answer.get("ranking")
                 if not isinstance(ranking, list) or sorted(map(str, ranking)) != sorted(labels):
@@ -91,12 +131,17 @@ def unblind_answers(key: dict, answers: list[dict]) -> tuple[list[Judgement], li
                 kept = {label: true_or_false(per_output[label].get("keep_listening")) for label in labels}
                 if any(k is None for k in kept.values()):
                     raise AnswerError(f"{packet_id}: keep_listening must be true or false for every label")
+                questions = answer.get("questions") or []
+                if not isinstance(questions, list):
+                    raise AnswerError(f"{packet_id}: questions must be a list")
                 last = len(ranking) - 1
                 for position, label in enumerate(ranking):
                     source = labels[label]
+                    lost, answered_n = _listening_record(packet_id, label, per_output[label], len(questions))
                     judgements.append(Judgement(row=entry["row"], arm=source["arm"], sample=source["sample"],
                                                 family=entry["family"], rank=position / last,
-                                                keep_listening=kept[label]))
+                                                keep_listening=kept[label], lost_points=lost, answered=answered_n,
+                                                asked=len(questions) or None))
             for label, item in per_output.items():
                 found = item.get("defects") or []
                 if not isinstance(found, list):
@@ -110,7 +155,7 @@ def unblind_answers(key: dict, answers: list[dict]) -> tuple[list[Judgement], li
             errors.append(str(exc))
     if errors:
         raise AnswerError(f"{len(errors)} answer(s) cannot be unblinded: " + "; ".join(errors[:20]))
-    return judgements, defects, answered
+    return judgements, defects, answered, labellings
 
 
 def _r(value: float | None) -> float | None:
@@ -119,8 +164,16 @@ def _r(value: float | None) -> float | None:
 
 def _score(judgements: list[Judgement]) -> dict:
     kept = sum(j.keep_listening for j in judgements)
-    return {"mean_rank": _r(mean(j.rank for j in judgements)), "keep_listening_rate": _r(kept / len(judgements)),
-            "keep_listening": f"{kept}/{len(judgements)}", "n": len(judgements)}
+    score = {"mean_rank": _r(mean(j.rank for j in judgements)), "keep_listening_rate": _r(kept / len(judgements)),
+             "keep_listening": f"{kept}/{len(judgements)}", "n": len(judgements)}
+    lost = [j.lost_points for j in judgements if j.lost_points is not None]
+    if lost:
+        score["lost_points_mean"] = _r(mean(lost))
+        score["lost_points_n"] = len(lost)
+    asked = [j for j in judgements if j.asked]
+    if asked:
+        score["questions_answered"] = f"{sum(j.answered or 0 for j in asked)}/{sum(j.asked or 0 for j in asked)}"
+    return score
 
 
 def noise_band(judgements: list[Judgement]) -> dict:
@@ -151,11 +204,11 @@ def noise_band(judgements: list[Judgement]) -> dict:
 
 
 def build_report(key: dict, answers: list[dict]) -> dict:
-    judgements, defects, answered = unblind_answers(key, answers)
+    judgements, defects, answered, labellings = unblind_answers(key, answers)
     unanswered = sorted(set(key["packets"]) - answered)
     roles = [key["packets"][p]["role"] for p in answered]
     rows: dict[str, dict] = {}
-    for row_id in sorted({e["row"] for e in key["packets"].values()}):
+    for row_id in sorted({e["row"] for e in key["packets"].values() if e["role"] != RESTATEMENT}):
         row_judgements = [j for j in judgements if j.row == row_id]
         by_arm: dict[str, list[Judgement]] = defaultdict(list)
         for j in row_judgements:
@@ -178,7 +231,7 @@ def build_report(key: dict, answers: list[dict]) -> dict:
         for j in mine:
             by_family[j.family].append(j)
         arms[arm] = {**_score(mine), "by_family": {f: _score(js) for f, js in sorted(by_family.items())}}
-    return {
+    report = {
         "n": {"packets": len(key["packets"]), "answered": len(answered), "unanswered": len(unanswered),
               "verdict_answers": roles.count(VERDICT), "defect_answers": roles.count(DEFECTS),
               "verdict_judgements": len(judgements)},
@@ -186,15 +239,31 @@ def build_report(key: dict, answers: list[dict]) -> dict:
         "rows": rows,
         "arms": arms,
     }
+    if any(e["role"] == RESTATEMENT for e in key["packets"].values()):
+        report["n"]["restatement_answers"] = roles.count(RESTATEMENT)
+        report["restatement"] = build_restatement_report(key, labellings)
+    return report
+
+
+def _listening_cells(score: dict) -> str:
+    cells = ""
+    if "lost_points_mean" in score:
+        cells += f"  lost points {score['lost_points_mean']:.2f} per read (n={score['lost_points_n']})"
+    if "questions_answered" in score:
+        cells += f"  questions answered {score['questions_answered']}"
+    return cells
 
 
 def render_report(report: dict) -> str:
     """The report as text. Every score carries its n; a missing band says why."""
     n = report["n"]
+    labelled = f", restatement {n['restatement_answers']}" if "restatement_answers" in n else ""
     out = [f"packets {n['packets']} | answered {n['answered']} (verdict {n['verdict_answers']}, "
-           f"defects {n['defect_answers']}) | unanswered {n['unanswered']} | "
-           f"verdict judgements {n['verdict_judgements']}",
-           "mean rank: 0 best, 1 worst, normalised per packet. Small n: read every number with its n.", ""]
+           f"defects {n['defect_answers']}{labelled}) | unanswered {n['unanswered']} | "
+           f"verdict judgements {n['verdict_judgements']}"]
+    if "restatement" in report and not report["rows"]:
+        return "\n".join([*out, "", render_restatement_report(report["restatement"])])
+    out += ["mean rank: 0 best, 1 worst, normalised per packet. Small n: read every number with its n.", ""]
     for row_id, row in report["rows"].items():
         band = row["noise_band"]
         rank_band = "none (no arm has 2 samples)" if band["mean_rank"] is None else f"{band['mean_rank']:.3f}"
@@ -204,11 +273,13 @@ def render_report(report: dict) -> str:
         for arm, score in row["arms"].items():
             found = sum(len(d["defects"]) for d in row["defects"].get(arm, []))
             out.append(f"  {arm:<28} mean rank {score['mean_rank']:.3f}  keep {score['keep_listening']}  "
-                       f"n={score['n']}  defects {found}")
+                       f"n={score['n']}  defects {found}{_listening_cells(score)}")
     out.append("")
     out.append("all rows, pooled over judgements:")
     for arm, score in report["arms"].items():
         families = ", ".join(f"{f} {s['mean_rank']:.3f} (n={s['n']})" for f, s in score["by_family"].items())
         out.append(f"  {arm:<28} mean rank {score['mean_rank']:.3f}  keep {score['keep_listening']}  "
                    f"n={score['n']}  by judge family: {families}")
+    if "restatement" in report:
+        out += ["", render_restatement_report(report["restatement"]).rstrip("\n")]
     return "\n".join(out) + "\n"

@@ -2,6 +2,33 @@
 
 Per Tenet 7 (cost transparency): every change affecting per-unit cost is documented here.
 
+## 2026-12-16 — story_judge judges a script a Google model wrote with gpt-5.4-mini rather than refusing it (at most ~$0.0759 a judged Google-written job, against $0 refused on this stack and at most ~$0.0416 on Gemini Flash before it; every other job unchanged)
+
+**Files:** `scripts/story_judge.py`, `tests/test_a_judge_never_grades_its_own_familys_writing.py`,
+`tests/test_a_dry_run_renders_the_brief_and_calls_no_model.py`, `tests/test_each_judge_packet_is_answered_by_its_family.py`,
+this entry.
+
+**What a run buys.** Without `--model`, a job is judged by the first of gemini-2.5-flash and gpt-5.4-mini whose family
+wrote none of its script, so a Google-written script makes story_judge's two calls (`classify()`, then the judge) on
+gpt-5.4-mini at $0.75/$4.50 per 1M tokens, with the same 8,000-token output cap as the Gemini path. On a synthetic
+8,000-character transcript (characters / 4: the classify prompt 7,038 characters, the largest rubric's judge prompt
+13,710) the two calls cost at most ~$0.0759 (input ~$0.0039, both outputs at the cap ~$0.0720), against ~$0.0416 on
+gemini-2.5-flash ($0.30/$2.50). The stack's same-family rule refused these jobs at $0; before it, Gemini judged them
+for its own family. Every other job is still judged by gemini-2.5-flash, and `--model` is never swapped.
+**Pricing-page implication:** none. No product's per-unit cost moves; this records what the QA judge buys.
+
+## 2026-12-16 — the prompt eval's google judge defaults to a model the workers price, and its ceiling and spend line count a retry's resent reply and a billed reply with no text (COST-NEUTRAL per call; the printed refused-reply ceiling rises ~$0.012 a packet on gpt-5.4-mini, ~$0.005 on gemini-3.5-flash-lite)
+
+**Files:** `src/kitesforu_qa/prompt_eval/judging.py`, `src/kitesforu_qa/model_replies.py`, `eval_set/README.md`,
+`tests/test_each_judge_packet_is_answered_by_its_family.py`, this entry.
+COST-NEUTRAL because no call is added and none grows. The google default moves from gemini-2.5-flash, which the
+workers' catalog retired on 2026-12-01 ("Google answers its calls with gemini-3.5-flash-lite at the same $0.30/$2.50")
+and no longer prices, to gemini-3.5-flash-lite at the same $0.30/$2.50 per 1M tokens. A retry's correction quotes at
+most 800 characters of why the reply was refused. The rest is what is printed: the "if every reply is refused" ceiling
+now adds what each retry resends, the refused reply (at most the 16,000-token cap) and the correction, 16,251 input
+tokens a packet; and a call the provider billed with no text, which the spend line counted at $0, is counted, while a
+call that got no usage back (a timeout) is named as tokens unknown. Pricing-page implication: none.
+
 ## 2026-12-14 — the writeup estimate's high end prices the output caps the request seam sends (`--writeup` ~$0.001-0.017 → ~$0.001-0.072)
 
 **Files:** `scripts/verification_flows.py`, `tests/test_verification_flows.py`, this entry.
@@ -38,6 +65,55 @@ which from kitesforu-workers #3731 can exceed the order. At 1 min, `--tier mediu
 ~$5.21 with stills and from ~$1.02 to ~$5.21 without. On workers origin/main (before #3731) the estimate line is
 byte-identical in the 12 bodies measured (medium/high/ultra x 1-2 clips x stills on/off, 1 min).
 Pricing-page implication: none.
+
+## 2026-12-13 — story_judge refuses a judge of the writer's own family, and gains --dry-run ($0 or less)
+
+**Files:** `scripts/story_judge.py`, `src/kitesforu_qa/script_writer.py` (new), `scripts/acceptance_gate.py`,
+`scripts/full_artifact_checker.sh`, the persona YAMLs, four test files, this entry.
+COST-NEUTRAL OR LOWER because nothing adds a call: a judged job still makes story_judge's two Gemini Flash calls, a job
+the model-family rule refuses and every `--dry-run` stop before the first (Firestore reads only), and the checker's edge
+arm runs the gate's local numpy probe on one more local ffmpeg extraction. Pricing-page implication: none.
+
+## 2026-12-08 — a restatement run sends each output, and the two synthetic controls, to one labeller per family (a ceiling of ~$0.073-0.075 a packet on gpt-5.4-mini, ~$0.041 on gemini-2.5-flash; $0 on every other path)
+
+**Files:** `src/kitesforu_qa/prompt_eval/restatement.py`, `restatement_controls.py`, `restatement_report.py`,
+`label_agreement.py`, `hand_labels.py` (new), `packets.py`, `judging.py`, `unblind.py`, `cli.py`, `fixtures.py`,
+`eval_set/README.md`, two test files, this entry.
+
+**What a run buys.** `packets --role restatement` adds one packet per output per family, plus the two controls'
+packets per family; `judge` prices and sends them as it does every packet (one call, a second only on a refused reply
+or a failed call). The packets built on 2026-12-08 for the witness's draft and shipped script, the reference and the
+two controls hold ~1,580-3,990 input tokens each (characters / 4), so at the workers' `origin/main` 0a373d0c2a53
+prices and the 16,000-token output cap a packet costs at most ~$0.073-0.075 on gpt-5.4-mini and ~$0.041 on
+gemini-2.5-flash: that run's 5 packets a family are at most ~$0.37 and ~$0.20, twice that plus the resent replies
+(16,251 input tokens a packet, 2026-12-16 entry) if every reply is refused. The default roles are unchanged (verdict and defects), so a run that does not ask for restatement sends
+nothing new.
+
+**Pricing-page implication:** none. No product's per-unit cost moves; this records what the eval's labellers buy.
+
+## 2026-12-08 — the prompt eval's openai and google judges can be called: one call per unanswered packet (a ceiling of ~$0.074 a packet on gpt-5.4-mini, ~$0.041 on gemini-2.5-flash; $0 on every other path)
+
+**Files:** `src/kitesforu_qa/model_replies.py` (new), `src/kitesforu_qa/prompt_eval/judging.py` (new),
+`src/kitesforu_qa/prompt_eval/judge_prices.py` (new), `src/kitesforu_qa/prompt_eval/cli.py`, `unblind.py`,
+`__init__.py`, `__main__.py`, `scripts/story_judge.py`, `src/kitesforu_qa/scorecard/vlm.py`, `pyproject.toml`,
+`eval_set/README.md`, `tests/test_each_judge_packet_is_answered_by_its_family.py`, this entry.
+
+**What a run buys.** `prompt_eval judge --family openai|google` sends each unanswered packet of that family to one
+model, and once more only when the reply is refused or the call fails. A packet's ceiling is its input (characters /
+4) at the input rate plus the 16,000-token output cap at the output rate. At the defaults and the workers'
+`origin/main` 0a373d0c2a53 prices (gpt-5.4-mini $0.75/$4.50, gemini-2.5-flash $0.30/$2.50 per 1M tokens; input from
+`config/model_catalog.csv`, output from `common/pricing.py`), the two judging runs built on 2026-12-08 (~2,350 and
+~3,950 input tokens a packet) cost at most ~$0.074-0.075 a packet on gpt-5.4-mini and ~$0.041 on gemini-2.5-flash,
+twice that plus the resent replies (16,251 input tokens a packet, 2026-12-16 entry) if every reply is refused.
+`--dry-run` prints that ceiling and sends nothing; the anthropic family
+writes briefs and calls nothing. A real run prints the provider-reported tokens and their $.
+
+**Moved, not added.** story_judge's Vertex call and vlm's OpenAI leg now go through `model_replies`: story_judge sends
+the same body. vlm's OpenAI leg sends `max_completion_tokens: 200` where it sent `max_tokens: 200` (the same cap) and
+no longer needs the openai SDK, so a `--vlm` run with `OPENAI_API_KEY` set and no SDK installed now calls gpt-4o-mini
+(~$0.001 a beat) where it skipped that leg.
+
+**Pricing-page implication:** none. No product's per-unit cost moves; this records what the eval's judges buy.
 
 ## 2026-11-22 — the acceptance gate holds a video to its ask and reads cut text, one-sided bands and faint end crops ($0)
 
