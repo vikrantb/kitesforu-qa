@@ -237,7 +237,7 @@ def test_the_run_records_the_questions_the_card_the_answers_and_every_wait(tmp_p
 def test_the_run_sends_the_owner_and_the_key_on_every_request(tmp_path):
     with FakeApi() as api:
         run_against(api, tmp_path / "r.json")
-    for method, path, headers, _b in api.requests:
+    for _method, path, headers, _b in api.requests:
         assert headers.get("Authorization") == "Bearer dummy-test-key", path
         assert headers.get("X-On-Behalf-Of") == "test_synthetic_free", path
         assert headers.get("X-On-Behalf-Of-Email") == "owner@example.com", path
@@ -363,7 +363,7 @@ def test_the_intake_dry_run_prints_every_request_and_the_estimate_and_sends_noth
              "-H 'X-On-Behalf-Of-Email: owner@example.com'", "-H 'Accept: text/event-stream'",
              f"no POST {DEAD}{vi.ANSWER_PATH}", f"then POST {DEAD}{vi.EXECUTE_PATH}"]
     at = [err.find(s) for s in order]
-    assert -1 not in at and at == sorted(at), dict(zip(order, at))
+    assert -1 not in at and at == sorted(at), dict(zip(order, at, strict=True))
     assert "over 0.5 min" in err and "quality_tier=medium (untouched)" in err
     assert "a real run would need the ACK (tier=medium ) est=~$" in err
     assert harness.calls() == [], "an intake dry run called a network binary"
