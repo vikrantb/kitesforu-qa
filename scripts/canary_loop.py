@@ -35,6 +35,8 @@ from google.cloud import firestore
 from playwright.sync_api import sync_playwright
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from kitesforu_qa.event_stream import json_events  # noqa: E402  (one stream reader, every qa client)
+from kitesforu_qa.execute_reply import created_job_id  # noqa: E402
 from kitesforu_qa.job_status import FINISHED_RENDERING, TERMINAL  # noqa: E402  (one list, every qa poller)
 
 # ---------------------------------------------------------------------------
@@ -208,26 +210,9 @@ def parse_sse_to_terminal(resp: requests.Response) -> dict[str, Any]:
 
     Returns the first dict whose `type` is one of {plan_complete, questions, error}.
     """
-    buf = ""
-    for chunk in resp.iter_content(chunk_size=None, decode_unicode=True):
-        if not chunk:
-            continue
-        buf += chunk
-        while "\n\n" in buf:
-            raw, buf = buf.split("\n\n", 1)
-            for line in raw.splitlines():
-                if not line.startswith("data:"):
-                    continue
-                payload = line[len("data:"):].strip()
-                if not payload:
-                    continue
-                try:
-                    ev = json.loads(payload)
-                except json.JSONDecodeError:
-                    continue
-                t = ev.get("type")
-                if t in {"plan_complete", "questions", "error"}:
-                    return ev
+    for ev in json_events(resp.iter_content(chunk_size=None, decode_unicode=True)):
+        if ev.get("type") in {"plan_complete", "questions", "error"}:
+            return ev
     raise RuntimeError("SSE stream ended without a terminal event")
 
 
@@ -302,17 +287,7 @@ def trigger_job(token: str) -> str:
     if resp.status_code != 200:
         raise RuntimeError(f"execute HTTP {resp.status_code}: {resp.text[:500]}")
     data = resp.json()
-    # Current api shape: {content_id, content_type, redirect_url, ...}.
-    # content_id == job_id for podcast content (verified 2026-06-02 against beta).
-    job_id = data.get("job_id") or data.get("content_id") or data.get("id")
-    if not job_id and isinstance(data.get("job"), dict):
-        job_id = data["job"].get("id") or data["job"].get("job_id")
-    if not job_id and isinstance(data.get("jobs"), list) and data["jobs"]:
-        first = data["jobs"][0]
-        if isinstance(first, dict):
-            job_id = first.get("id") or first.get("job_id")
-        elif isinstance(first, str):
-            job_id = first
+    job_id = created_job_id(data)
     if not job_id:
         raise RuntimeError(f"execute response missing job_id/content_id: {json.dumps(data)[:500]}")
     return job_id
