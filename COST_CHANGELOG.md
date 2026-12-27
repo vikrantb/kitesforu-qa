@@ -2,6 +2,23 @@
 
 Per Tenet 7 (cost transparency): every change affecting per-unit cost is documented here.
 
+## 2026-12-26 — the verification job can make a piece through the Canvas intake (`--through-intake`: ~$0.18-2.58 a run at the default 30 s and medium, a ceiling; ACK-gated; $0 change on every other run)
+
+**Files:** `scripts/create_verification_job.sh`, `scripts/verification_intake.py` (new), `src/kitesforu_qa/event_stream.py`
+(new), `src/kitesforu_qa/execute_reply.py` (new), `scripts/canary_loop.py`, `tests/test_verification_intake.py` (new),
+`tests/test_create_verification_job.py`, this entry.
+
+**What a run buys.** The intake's model calls (`POST /v1/create/understand`: eight discovery passes, the brief, the
+material), priced at ~$0.034, the MEAN of 86 intakes over the 30 days to 2026-12-26 from the api's per-attempt logs (no
+per-intake maximum was measured, so it is not a bound). Then one piece made from the brief at the quality the person
+picks, untouched = medium, priced at `--duration` (default 0.5 min) as the costlier of an episode and a short, each with
+the paid stills, relimage bases, plates and clip the producer may grant it (`verification_job.producer_grant`, the
+largest over every subscription): ~$0.15-2.54 as an episode, ~$0.15-2.42 as a short plus the born-short stills it does
+not bound (workers origin/main 4e0cdae9). The high end is a dollar ceiling; a free owner's grant is smaller. The run
+refuses Create on a brief longer than the length priced. Untouched, it runs at medium, so every default run needs the
+founder ACK, as a plain `--tier medium` run does.
+**Pricing-page implication:** none: it is a test path; the price a user sees is not changed.
+
 ## 2026-12-14 — the writeup estimate's high end prices the output caps the request seam sends (`--writeup` ~$0.001-0.017 → ~$0.001-0.072)
 
 **Files:** `scripts/verification_flows.py`, `tests/test_verification_flows.py`, this entry.

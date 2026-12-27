@@ -51,6 +51,19 @@
 #     It takes the owner flags and --dry-run, and is read back on GET /v1/scorm/packages/<package_id>.
 #   Each of these four refuses --wait and every flag its request cannot carry, and after the POST reads back what
 #   the api STORED (GET <its read route>, printed as its status URL).
+#   ./create_verification_job.sh --through-intake --topic "<the idea, as a person types it>" \
+#       --on-behalf-of test_… --on-behalf-of-email <an address the creation gate allows> --intake-record <file.json>
+#     — a piece made the way a person makes one on the Creation Canvas (scripts/verification_intake.py): GET
+#     /v1/me/free-trial-status (the owner's trial, recorded; an exhausted one stops the run before any spend), POST
+#     /v1/create/understand (the questions, the brief card, the wait), no answer (the person keeps every recommended
+#     option), then POST /v1/create/execute with what an untouched Create sends. The api plans the piece from the
+#     brief, so its length is the brief's: say it in the idea ("a 30-second ..."). It is priced at --duration minutes
+#     (default 0.5, a free account's longest) and the quality the person picks (--tier; untouched sends none, which the
+#     api runs as medium, so the default run needs the ACK), and it stops before Create on a brief longer than that
+#     or not a short or an episode. It takes --topic --duration --tier --language --wait --intake-record, the owner
+#     flags and --dry-run. A real run needs --intake-record: the file it writes holds the questions asked, the brief
+#     card, the answers sent and the wait of each step, and with --wait the wait to the finished piece. A test_… owner
+#     has no Clerk email, so the creation gate reads the address from --on-behalf-of-email.
 #
 # The estimate is computed FROM the body that is sent. A purchase (clips, stills, relimage bases,
 # character plates) is priced by the kitesforu-workers functions that select and price it, at origin/main
@@ -65,7 +78,10 @@
 #                        POST had gone out (a failing command, or SIGTERM/SIGHUP/SIGINT). An owner short on
 #                        CREDITS lands here too: the api answers that refusal with HTTP 500, not a 4xx.
 #                        A class or writeup whose generation trigger's outcome is unknown is here too: the draft
-#                        exists (its id is printed) and its generation MAY have started.
+#                        exists (its id is printed) and its generation MAY have started. So is a --through-intake
+#                        run whose Create went out and did not answer with a job, or whose runner stopped unexplained.
+#                        (A --through-intake run that stops before Create, or whose Create the api refused, is exit 1:
+#                        no job, though the intake's own model calls were spent.)
 #                        Check the owner's library before re-running.
 #   THE JOB WAS CREATED (its id is printed): 0 ok · 4 --wait ran out (NOT a result) · 5 ended with
 #                        nothing to grade, or a course whose curriculum generation did not start, or a class or
@@ -104,12 +120,18 @@ NOUN="job"            # what the POST creates: a podcast "job", a "course", a "c
 EXPLAINED="false"
 SIGNALLED=""
 SLEEP_PID=""
+# A --through-intake run that waits: once its wait has begun, every way the script ends writes into the intake record
+# how the wait ended and how long it was from Begin (verification_intake.py record-finish), here in the one trap.
+INTAKE_RECORD=""
+INTAKE_WAIT_BEGAN=""
 finish() { EXPLAINED="true"; exit "$1"; }
 on_exit() {
   local rc=$?
   # `|| true`: a failing cleanup must not end the trap (errexit applies inside it) before the `exit 8` below.
   [[ -n "$SLEEP_PID" ]] && { kill "$SLEEP_PID" 2>/dev/null || true; }
   [[ -n "$WORKERS_TREE" ]] && { rm -rf "$WORKERS_TREE" || true; }
+  [[ -n "$INTAKE_WAIT_BEGAN" ]] && { python3 "$HERE/verification_intake.py" record-finish "--record=$INTAKE_RECORD" \
+    "--exit-code=$rc" "--last-status=${LAST_STATUS:-}" "--video-expected=${VIDEO_EXPECTED:-no}" >/dev/null 2>&1 || true; }
   [[ "$EXPLAINED" == "true" ]] && return 0
   (( rc != 0 )) || [[ -n "$SIGNALLED" ]] || return 0
   local why="exit $rc"
@@ -249,6 +271,8 @@ while [[ $# -gt 0 ]]; do
     --paid-stills)  require_value "$@"; PAID_STILLS="$2"; PAID_STILLS_GIVEN="true"; shift 2 ;;  # on|off — requires --motion-clips 1-3
     --dry-run)  DRY_RUN="true"; shift ;;
     --course)   set_mode course --course; shift ;;
+    --through-intake) set_mode intake --through-intake; shift ;;
+    --intake-record) require_value "$@"; INTAKE_RECORD="$2"; shift 2 ;;  # where a --through-intake run writes its record
     --class)    set_mode class --class; shift ;;
     --writeup)  set_mode writeup --writeup; shift ;;
     # The id is the next word unless that word is a flag: `--course-video-export --dry-run` must never read
@@ -327,6 +351,8 @@ case "$MODE" in
                 _carries="the course id and the owner" ;;
   scorm-export) _takes="--scorm-export"
                 _carries="the class id and the owner" ;;
+  intake)       _takes="--through-intake --topic --duration --tier --language --wait --intake-record"
+                _carries="the idea, the longest length priced, the quality and language the person picks, and the owner" ;;
 esac
 if [[ -n "$_takes" ]]; then
   _takes="$_takes --on-behalf-of --on-behalf-of-email --dry-run"
@@ -340,6 +366,25 @@ if [[ -n "$_takes" ]]; then
       && echo "To follow it, read the status URL it prints (the --wait loop reads a podcast's)." >&2
     exit 1
   fi
+fi
+# ---- --through-intake: what the person left alone is not sent, and a real run leaves its record --------------------
+# The Canvas sends a quality or a language only when the person picked one, so --tier and --language are sent only when
+# given; untouched, the piece runs at the api's default (medium) and is priced and gated there. The piece's length is
+# the brief's, not a field: --duration is the longest the run prices and will Create, a free account's 0.5 by default.
+INTAKE_TIER=""
+INTAKE_LANGUAGE=""
+if [[ "$MODE" == "intake" ]]; then
+  [[ " ${GIVEN[*]} " == *" --duration "* ]] || DURATION="0.5"
+  [[ " ${GIVEN[*]} " == *" --tier "* ]] && INTAKE_TIER="$TIER"
+  [[ " ${GIVEN[*]} " == *" --language "* ]] && INTAKE_LANGUAGE="$LANGUAGE"
+  if [[ "$DRY_RUN" != "true" && -z "$INTAKE_RECORD" ]]; then
+    echo "--through-intake needs --intake-record <file.json>: the run writes the questions asked, the brief card, the" >&2
+    echo "answers sent and the waits there, for the critics to judge. Nothing was sent." >&2
+    exit 1
+  fi
+elif [[ -n "$INTAKE_RECORD" ]]; then
+  echo "--intake-record is the record of a --through-intake run, and this run has no intake. Nothing was sent." >&2
+  exit 1
 fi
 # The class orchestrator creates each lesson as --course's creates each episode: SERVICE_API_KEY and X-On-Behalf-Of
 # alone, so the same owner rule holds, for the same reason (expected from the code; not observed on a live class).
@@ -427,6 +472,10 @@ elif [[ "$MODE" == "course" || "$MODE" == "class" ]]; then
   ensure_workers_tree "price the paid stills each episode may buy" \
     || { echo "Refusing the $MODE: it cannot be priced. Nothing was sent." >&2; exit 1; }
   PLAN_PY="$WORKERS_PY"
+elif [[ "$MODE" == "intake" ]]; then
+  ensure_workers_tree "price the paid pictures the producer may grant the piece" \
+    || { echo "Refusing the intake run: its piece cannot be priced. Nothing was sent." >&2; exit 1; }
+  PLAN_PY="$WORKERS_PY"
 fi
 
 # ---- The request, and the estimate and ACK decision computed FROM IT --------------------------
@@ -440,6 +489,11 @@ if [[ "$MODE" == "course" ]]; then
     "--topic=$TOPIC" "--duration=$DURATION" "--tier=$TIER" "--style=$STYLE" "--language=$LANGUAGE" \
     "--workers-src=$WORKERS_SRC_FOR_PLAN" "--catalog-label=$CATALOG_LABEL") \
     || { echo "Refusing: the course request could not be built and priced (reason above). Nothing was sent." >&2; exit 1; }
+elif [[ "$MODE" == "intake" ]]; then
+  PLAN=$("$PLAN_PY" "$HERE/verification_intake.py" plan "--topic=$TOPIC" "--duration=$DURATION" \
+    "--tier=$INTAKE_TIER" "--language=$INTAKE_LANGUAGE" \
+    "--workers-src=$WORKERS_SRC_FOR_PLAN" "--catalog-label=$CATALOG_LABEL") \
+    || { echo "Refusing: the intake run could not be planned and priced (reason above). Nothing was sent." >&2; exit 1; }
 elif [[ -n "$FLOW" ]]; then
   PLAN=$("$PLAN_PY" "$HERE/verification_flows.py" plan "--flow=$FLOW" \
     "--topic=$TOPIC" "--duration=$DURATION" "--style=$STYLE" "--language=$LANGUAGE" "--target-id=$TARGET_ID" \
@@ -479,6 +533,12 @@ if [[ -n "$FLOW" ]]; then
   READ_PATH=$(plan_field read_path)
 fi
 print_est_detail() { [[ -n "$EST_DETAIL" ]] && while IFS= read -r _l; do echo "    $_l" >&2; done <<< "$EST_DETAIL"; return 0; }
+# An intake run's doors and the steps after its first POST come from its plan too.
+if [[ "$MODE" == "intake" ]]; then
+  UNDERSTAND_PATH=$(plan_field understand_path)
+  TRIAL_PATH=$(plan_field trial_path)
+  INTAKE_STEPS=$(plan_field steps)
+fi
 
 # ---- Ladder gate: anything beyond T3 needs a fresh founder ack -------------------
 # Keyed on what the BODY orders (tier, visuals, duration, clips, stills), and the price is on the
@@ -521,6 +581,8 @@ if [[ "$MODE" == "course" ]]; then
 elif [[ -n "$FLOW" ]]; then
   POST_URL="$API_BASE$CREATE_PATH"
   ID_KEYS=("$ID_KEY")
+elif [[ "$MODE" == "intake" ]]; then
+  POST_URL="$API_BASE$UNDERSTAND_PATH"
 fi
 # A route with the id the create's reply named in place of "{id}".
 route_for() { printf '%s%s' "$API_BASE" "${1//"{id}"/$2}"; }
@@ -530,6 +592,10 @@ if [[ "$MODE" == "course" ]]; then
        "episodes priced at $(plan_field episode_tiers), lang=$LANGUAGE est=$EST" >&2
 elif [[ -n "$FLOW" ]]; then
   echo "Creating verification $NOUN: $(plan_field summary) est=$EST" >&2
+elif [[ "$MODE" == "intake" ]]; then
+  _picked="untouched"; [[ -n "$INTAKE_TIER" ]] && _picked="picked"
+  echo "Creating a verification piece through the intake: at most ${DURATION}min," \
+       "quality_tier=$(plan_field tier_priced) ($_picked) est=$EST" >&2
 else
   echo "Creating verification job: tier=$TIER duration=${DURATION}min visuals=$VISUALS lang=$LANGUAGE est=$EST" >&2
 fi
@@ -592,6 +658,9 @@ POST_HDR_ARGS=("${HDR_ARGS[@]}" -H "Content-Type: application/json")
 if [[ "$DRY_RUN" == "true" ]]; then
   {
     echo "DRY RUN — nothing sent."
+    if [[ "$MODE" == "intake" ]]; then
+      echo "GET $API_BASE$TRIAL_PATH   (the owner's trial, recorded; an exhausted one stops the run before any spend)"
+    fi
     echo "POST $POST_URL"
     for _h in "${POST_HDR_ARGS[@]}"; do
       [[ "$_h" == "-H" ]] && continue
@@ -601,6 +670,11 @@ if [[ "$DRY_RUN" == "true" ]]; then
     if [[ -n "$TRIGGER_PATH" ]]; then
       echo "then POST $(route_for "$TRIGGER_PATH" "<$ID_KEY>")   (no body; the same headers minus Content-Type)"
     fi
+    if [[ "$MODE" == "intake" ]]; then
+      echo "  -H 'Accept: text/event-stream'   (the understanding answers with an event stream)"
+      while IFS= read -r _l; do echo "${_l//"{api}"/$API_BASE}"; done <<< "$INTAKE_STEPS"
+      echo "the intake record: ${INTAKE_RECORD:-(none given; a real run refuses without --intake-record)}"
+    fi
   } >&2
   # The BODY alone goes to stdout, so `--dry-run 2>/dev/null | jq .` works. Every banner above is
   # on stderr for the same reason (round-1 code critic NIT). An export's POST has no body, so nothing.
@@ -608,49 +682,84 @@ if [[ "$DRY_RUN" == "true" ]]; then
   exit 0
 fi
 
+# THE INTAKE RUN, in place of the POST: verification_intake.py run sends the trial read, the understanding and Create,
+# writes the record, and exits 0 (a job, named on its one JSON line), 10 (no job: it stopped before Create, or the api
+# refused Create) or 18 (Create went out and no job came back: a job MAY exist). Any other code is a runner that stopped
+# without saying, and is treated as 18. The key reaches it in its environment, never in its arguments.
+INTAKE_PRODUCT=""
+run_the_intake() {
+  local _out _irc=0
+  POST_STATE="sent"
+  _out=$(TEST_API_KEY="$TEST_API_KEY" python3 "$HERE/verification_intake.py" run "--api-base=$API_BASE" \
+    "--plan=$PLAN" "--record=$INTAKE_RECORD" "--on-behalf-of=$ON_BEHALF_OF" \
+    "--on-behalf-of-email=$ON_BEHALF_OF_EMAIL") || _irc=$?
+  echo "  the intake record: $INTAKE_RECORD" >&2
+  case "$_irc" in
+    0)  JOB_ID=$(printf '%s' "$_out" | python3 -c 'import json,sys; print(json.load(sys.stdin)["job_id"])' 2>/dev/null) \
+          || JOB_ID=""
+        INTAKE_PRODUCT=$(printf '%s' "$_out" | python3 -c 'import json,sys; print(json.load(sys.stdin)["product"])' \
+          2>/dev/null) || INTAKE_PRODUCT=""
+        if [[ -z "$JOB_ID" ]]; then
+          echo "The intake run said it created a job and named none: a job MAY exist. Read the record and the owner's" >&2
+          echo "library before re-running." >&2
+          finish 8
+        fi ;;
+    10) POST_STATE="rejected"
+        echo "No job was created (the reason, and whether the intake's own model calls were spent, is above)." >&2
+        finish 1 ;;
+    *)  echo "The intake run ended with code $_irc after it may have pressed Create: a $NOUN MAY exist. Read the record" >&2
+        echo "and the owner's library before re-running." >&2
+        finish 8 ;;
+  esac
+}
+
 # THE POST. It is bounded (the /status reads always were, this was not, so a stalled api held the script
 # with no word: #175 round-5 latency L3), and every outcome is classified by what it says about the job.
 # A transport failure or a timeout can follow the api's write, so it is "a job MAY exist" (exit 8), never
 # a plain failure a caller would retry.
-POST_STATE="sent"
-DATA_ARGS=()
-[[ -n "$PAYLOAD" ]] && DATA_ARGS=(-d "$PAYLOAD")
-POST_OUT=$(curl -sS --connect-timeout 15 --max-time 120 -X POST "$POST_URL" "${POST_HDR_ARGS[@]}" \
-  ${DATA_ARGS[@]+"${DATA_ARGS[@]}"} -w $'\n%{http_code}') || {
-  _rc=$?
-  _how="curl exit $_rc"; (( _rc == 28 )) && _how="timed out, curl exit 28"
-  echo "POST failed at the transport level ($_how). The $NOUN MAY have been created and charged:" >&2
-  echo "check the owner's library before re-running, or this buys it twice." >&2
-  finish 8
-}
-HTTP_CODE="${POST_OUT##*$'\n'}"
-RESP="${POST_OUT%$'\n'*}"
-JOB_ID=$(echo "$RESP" | python3 -c "import json,sys; d=json.load(sys.stdin); print(next((d[k] for k in sys.argv[1:] if d.get(k)), ''))" \
-  "${ID_KEYS[@]}" 2>/dev/null || true)
-if [[ -z "$JOB_ID" ]]; then
-  if [[ "$HTTP_CODE" =~ ^4[0-9][0-9]$ ]]; then
-    # 4xx is decided before the job is written or any credit is charged: auth and validation before the
-    # handler runs, then the free-trial and quota checks (402 TrialExhausted, 429 QuotaExceeded), all ahead of
-    # the charge and the job doc (kitesforu-api routes/podcasts/crud.py create_podcast_job;
-    # services/podcast_services.py create_job deducts and only then writes). A paid owner SHORT ON CREDITS is
-    # not a 4xx: `check_user_quotas` raises InsufficientCreditsError, a bare Exception that create_podcast_job
-    # maps to HTTP 500, so it lands in exit 8 below, "a job MAY exist" (#175 round-6 claims 2). The one 4xx
-    # that can follow a create, the Idempotency-Key 409, needs a header this script does not send.
-    # The course door's 4xx are of the same kind: auth (401), the creation gate (403) and request validation (422)
-    # all run before create_course_endpoint, which answers every error of its own with a 500 (routes/courses/crud.py).
-    # So are the class and writeup doors' (auth, validation and the rate limit before the handler, which answers its
-    # own errors with a 500: routes/classes/crud.py, routes/writeups/crud.py), the video export's 404 and 409, raised
-    # before its dispatch transaction writes anything (services/exports/continuous_video.py), and the SCORM export's
-    # 400, 402, 403 and 404, all raised before its charge and its package record (routes/scorm/packages.py).
-    POST_STATE="rejected"
-    echo "The api REJECTED the request (HTTP $HTTP_CODE) before creating a $NOUN; nothing was charged. Response:" >&2
+if [[ "$MODE" == "intake" ]]; then
+  run_the_intake   # above: returns with JOB_ID set, or finishes 1 (no job) or 8 (a job MAY exist)
+else
+  POST_STATE="sent"
+  DATA_ARGS=()
+  [[ -n "$PAYLOAD" ]] && DATA_ARGS=(-d "$PAYLOAD")
+  POST_OUT=$(curl -sS --connect-timeout 15 --max-time 120 -X POST "$POST_URL" "${POST_HDR_ARGS[@]}" \
+    ${DATA_ARGS[@]+"${DATA_ARGS[@]}"} -w $'\n%{http_code}') || {
+    _rc=$?
+    _how="curl exit $_rc"; (( _rc == 28 )) && _how="timed out, curl exit 28"
+    echo "POST failed at the transport level ($_how). The $NOUN MAY have been created and charged:" >&2
+    echo "check the owner's library before re-running, or this buys it twice." >&2
+    finish 8
+  }
+  HTTP_CODE="${POST_OUT##*$'\n'}"
+  RESP="${POST_OUT%$'\n'*}"
+  JOB_ID=$(echo "$RESP" | python3 -c "import json,sys; d=json.load(sys.stdin); print(next((d[k] for k in sys.argv[1:] if d.get(k)), ''))" \
+    "${ID_KEYS[@]}" 2>/dev/null || true)
+  if [[ -z "$JOB_ID" ]]; then
+    if [[ "$HTTP_CODE" =~ ^4[0-9][0-9]$ ]]; then
+      # 4xx is decided before the job is written or any credit is charged: auth and validation before the
+      # handler runs, then the free-trial and quota checks (402 TrialExhausted, 429 QuotaExceeded), all ahead of
+      # the charge and the job doc (kitesforu-api routes/podcasts/crud.py create_podcast_job;
+      # services/podcast_services.py create_job deducts and only then writes). A paid owner SHORT ON CREDITS is
+      # not a 4xx: `check_user_quotas` raises InsufficientCreditsError, a bare Exception that create_podcast_job
+      # maps to HTTP 500, so it lands in exit 8 below, "a job MAY exist" (#175 round-6 claims 2). The one 4xx
+      # that can follow a create, the Idempotency-Key 409, needs a header this script does not send.
+      # The course door's 4xx are of the same kind: auth (401), the creation gate (403) and request validation (422)
+      # all run before create_course_endpoint, which answers every error of its own with a 500 (routes/courses/crud.py).
+      # So are the class and writeup doors' (auth, validation and the rate limit before the handler, which answers its
+      # own errors with a 500: routes/classes/crud.py, routes/writeups/crud.py), the video export's 404 and 409, raised
+      # before its dispatch transaction writes anything (services/exports/continuous_video.py), and the SCORM export's
+      # 400, 402, 403 and 404, all raised before its charge and its package record (routes/scorm/packages.py).
+      POST_STATE="rejected"
+      echo "The api REJECTED the request (HTTP $HTTP_CODE) before creating a $NOUN; nothing was charged. Response:" >&2
+      echo "$RESP" >&2
+      finish 1
+    fi
+    echo "No $NOUN id in the api's reply (HTTP ${HTTP_CODE:-none}). The $NOUN MAY have been created and charged: a 5xx or a" >&2
+    echo "gateway timeout can follow the api's write. Check the owner's library before re-running. Response:" >&2
     echo "$RESP" >&2
-    finish 1
+    finish 8
   fi
-  echo "No $NOUN id in the api's reply (HTTP ${HTTP_CODE:-none}). The $NOUN MAY have been created and charged: a 5xx or a" >&2
-  echo "gateway timeout can follow the api's write. Check the owner's library before re-running. Response:" >&2
-  echo "$RESP" >&2
-  finish 8
 fi
 POST_STATE="created"
 STATUS_URL="$API_BASE/v1/$STATUS_ROUTE/$JOB_ID/status"
@@ -837,6 +946,9 @@ if [[ "$WAIT" == "true" ]]; then
   MAX_CONSECUTIVE_PROBE_FAILURES=3
   EXPECT_VIDEO="no"
   [[ "$VISUALS" != "false" || "$MOTION_CLIPS" != "0" ]] && EXPECT_VIDEO="yes"
+  # A short's piece IS its video, and the job doc of a short carries no wants_visuals, so an intake run whose brief made
+  # a short waits for the video; an episode waits as any run that sent no visuals key does.
+  [[ "$INTAKE_PRODUCT" == "short" ]] && EXPECT_VIDEO="yes"
   # THE PRODUCER'S BY-DESIGN NO-VIDEO REASONS, read once, imported and never copied (#175 round 6). Without
   # them no skip reason ends the wait: the frontend's rule, which waits (to the budget, exit 4) rather than
   # call a retry terminal.
@@ -860,6 +972,7 @@ if [[ "$WAIT" == "true" ]]; then
   AUDIO_DONE_AT=""
   RESULT=""
   wait_start=$SECONDS
+  [[ "$MODE" == "intake" ]] && INTAKE_WAIT_BEGAN="yes"
   echo "Polling until gradeable (wall clock, at most: audio-only ${AUDIO_BUDGET_S}s; a video ${VISUALS_BUDGET_S}s; purchased clips ${PURCHASE_BUDGET_S}s)..."
   while :; do
     _budget=$AUDIO_BUDGET_S

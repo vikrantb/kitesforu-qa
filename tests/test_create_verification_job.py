@@ -65,12 +65,13 @@ class Harness:
         self.ack = root / "FOUNDER_SPEND_ACK"
         self.copy = root / "scripts"
         self.copy.mkdir()
-        for name in ("verification_job.py", "verification_flows.py"):
+        for name in ("verification_job.py", "verification_flows.py", "verification_intake.py"):
             shutil.copy2(SCRIPTS / name, self.copy / name)
         (root / "src" / "kitesforu_qa").mkdir(parents=True)
-        # The package files the script and verification_job.py read: the terminal list and the ONE
-        # readiness rule (stdlib only).
-        for name in ("__init__.py", "job_status.py", "visual_readiness.py", "settled_clips.py"):
+        # The package files the script and its modules read: the terminal list, the ONE readiness rule, and the
+        # intake run's stream reader and execute-reply reader (all stdlib only).
+        for name in ("__init__.py", "job_status.py", "visual_readiness.py", "settled_clips.py", "event_stream.py",
+                     "execute_reply.py"):
             shutil.copy2(QA / "src" / "kitesforu_qa" / name, root / "src" / "kitesforu_qa" / name)
         original = SCRIPT.read_text()
         rewritten = re.sub(r'^ACK_FILE=".*"$', f'ACK_FILE="{self.ack}"', original, flags=re.M)
