@@ -24,8 +24,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import acceptance_gate as gate  # noqa: E402
 
+#: Every job field the gate's functions in :func:`judge` read: a job selected without one is judged as another job.
 FIELDS = ["user_id", "outputs.script.dialogue", "stages.`job-audio`.qa.pronunciation", "audio_config.content_type",
-          "preferences._story_engine"]
+          "preferences._story_engine", "completed_at"]
 
 
 def judge(job: dict[str, Any]) -> dict[str, Any] | None:

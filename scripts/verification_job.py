@@ -336,8 +336,9 @@ _LEGACY_VISUALS_BAND = (0.10, 0.50, "visuals (~$0.10-0.50; a story band already 
 #: 2026-10-10, newest 600 ``podcast_jobs`` by ``created_at`` (ids frozen in the round-5 evidence
 #: ``census/population.txt``), the 471 jobs with a visual compartment and at least one author stage:
 #: median $0.064, p95 $0.126, max $0.152. Command: ``scripts/verification_job_census.py --section costs``.
-#: The low end is $0 because a run can author nothing (a 10 s ``--visuals-auto`` run usually authors no
-#: blueprint: job 9725a85c; 4 of 194 low-tier 10 s jobs in the same census did book an ``architect`` stage).
+#: The low end is $0 because a run whose visuals pass skips authors nothing (4 of 194 low-tier 10 s jobs in the
+#: same census booked an ``architect`` stage). A 10 s ``--visuals-auto`` run does usually author a blueprint and
+#: make a video: 75 of the 77 stored since 2026-08 (the census on kitesforu-qa #236's what-got-worse comment).
 _AUTHORS_BAND = (0.0, 0.152, "visuals authors ~$0-0.15 (measured: max $0.152, 471 jobs, 2026-10-10)")
 
 

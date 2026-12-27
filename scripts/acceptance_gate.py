@@ -632,7 +632,11 @@ def _spoken_not_written_issues(d: dict[str, Any]) -> list[dict[str, str]]:
         return []
     given_back = [f"{spelled} more were numbers the script writes in digits, spelled out"] if spelled else []
     if delivered:
-        given_back.append(f"{delivered} more were opening-word stammers or laughs and sighs, as the producer injects")
+        from kitesforu_qa.delivery_insertions import stammers_were_injected
+
+        what = ("opening-word stammers or laughs and sighs" if stammers_were_injected(d.get("completed_at"))
+                else "laughs and sighs")
+        given_back.append(f"{delivered} more were {what}, as the producer injects")
     aside = f" ({'; '.join(given_back)})" if given_back else ""
     return [{"sev": "MAJOR", "surface": "job", "msg": (
         f"SPOKEN, NOT WRITTEN: the master says {inserted} words its script does not ({inserted / reference:.0%} of "

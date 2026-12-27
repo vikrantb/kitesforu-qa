@@ -1,14 +1,13 @@
 """Counts the insertions a speech recognizer hears that are the stammers and directed laughs or sighs the producer adds.
 
-The producer voices a line with delivery its stored script does not carry. On the streaming path a line can be sent
-with a stammer on its opening word ("It's— it's not ..."; ``kitesforu-workers``
-``common/disfluency_injector.inject_disfluency_single_line``, called by ``stages/audio/tts_dispatcher``), and the
-voice director adds performed tags (``[laugh]``, ``[sigh]``) that a recognizer writes as "heh" or "ah". The
-pronunciation check scores its transcript against the script, so each is an insertion, though no word was invented.
-Only what the producer injects is given back:
+The producer voices a line with delivery its stored script does not carry. Until its stammer injector was retired
+(``kitesforu-workers`` ``common/disfluency_injector``, since deleted) a line on the streaming path could be sent with a
+stammer on its opening word ("It's— it's not ..."), and the voice director adds performed tags (``[laugh]``,
+``[sigh]``) that a recognizer writes as "heh" or "ah". The pronunciation check scores its transcript against the
+script, so each is an insertion, though no word was invented. Only what the producer injects is given back:
 
 * a stammer: a turn's OPENING word, heard twice in a row, on a turn the injector may touch (not the Narrator's, six
-  or more words, in a genre it stammers in when the record names one), on a job the audio worker completed while it
+  or more words, in a genre it stammered in when the record names one), on a job the audio worker completed while it
   still ran the injector. One per run, so a voice that loops the word still counts the other repeats; a doubled word
   anywhere else, or one the script does not have there, still counts;
 * a laugh or sigh: a token a recognizer writes for one ("heh" for a laugh, "huh" or "hmm" for a sigh), once per run.
@@ -29,19 +28,22 @@ from kitesforu_qa.number_spelling import normalised_words
 #: director placed mid-sentence, so they stay beside the laughs.
 LAUGHS_AND_SIGHS = frozenset("heh hehe ha hah haha hahaha ah ahh aah huh hmm mm mmm".split())
 
-#: The genres the producer's injector stammers in (``disfluency_injector._FICTION_GENRES``): only its fiction path
-#: (``_apply_fiction_disfluency``) doubles an opening word. Comedy and standup are injected into, but through the
-#: non-fiction path, which never does. A record that names another genre gets no stammer given back.
+#: The genres the producer's injector stammered in, as it last ran (``disfluency_injector._FICTION_GENRES``): only its
+#: fiction path (``_apply_fiction_disfluency``) doubled an opening word. Comedy and standup were injected into, but
+#: through the non-fiction path, which never did. A record that names another genre gets no stammer given back.
 STAMMER_GENRES = frozenset({
     "horror", "psychological_horror", "drama", "mystery", "romance", "thriller", "fiction", "storytelling", "story",
     "scifi", "sci-fi", "fantasy", "bedtime", "true_crime", "true-crime", "supernatural",
 })
 
-#: The injector leaves a line alone below this many words.
+#: The injector left a line alone below this many words.
 STAMMER_MIN_WORDS = 6
 
-#: From this moment the audio worker served a build with no injector, so a job it completed from then on was voiced
-#: with no stammer, and a doubled opening word on it is the voice's own. STAMMER_GENRES is the injector as it last ran.
+#: From this moment the audio worker served a build with no injector, so a job it completed from then on had no stammer
+#: injected, and a doubled opening word on it counts. The producer can still direct one: IN-VEX
+#: (``voice/in_vex_classifier``) may tag a line ``[stammers]`` for an ElevenLabs v3 voice, but only the copy sent to
+#: the voice carries the tag, and the job records how many tags IN-VEX placed, not which action or where, so the
+#: record cannot tell that stammer from one the voice made up.
 STAMMER_INJECTOR_RETIRED_AT = datetime(2026, 12, 15, 6, 18, tzinfo=timezone.utc)
 
 
