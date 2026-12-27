@@ -45,6 +45,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
+from ..model_replies import openai_chat_reply
+
 # ── tuning knobs (bounded — Tenet: orchestra-oe.md) ───────────────────────────
 _VLM_TIMEOUT_S = 20.0
 _VLM_MAX_ATTEMPTS = 2          # per-provider retry cap (not a whole-chain retry)
@@ -205,7 +207,7 @@ def _is_image_path(path: str) -> bool:
 
 
 def _openai_ready() -> bool:
-    return bool(os.environ.get("OPENAI_API_KEY")) and importlib.util.find_spec("openai") is not None
+    return bool(os.environ.get("OPENAI_API_KEY"))
 
 
 def _anthropic_ready() -> bool:
@@ -284,14 +286,10 @@ def _call_gemini(image_path: str) -> tuple[str, float, str]:
 
 
 def _call_openai(image_path: str) -> tuple[str, float, str]:
-    from openai import OpenAI
-
-    client = OpenAI(api_key=os.environ["OPENAI_API_KEY"], timeout=_VLM_TIMEOUT_S)
     with open(image_path, "rb") as f:
         b64 = base64.b64encode(f.read()).decode("ascii")
-    resp = client.chat.completions.create(
-        model="gpt-4o-mini",
-        messages=[{
+    reply = openai_chat_reply(
+        [{
             "role": "user",
             "content": [
                 {"type": "text", "text": _VERDICT_INSTRUCTION},
@@ -301,10 +299,12 @@ def _call_openai(image_path: str) -> tuple[str, float, str]:
                 },
             ],
         }],
-        max_tokens=200,
+        "gpt-4o-mini",
+        max_completion_tokens=200,
         temperature=0.0,
+        timeout=_VLM_TIMEOUT_S,
     )
-    return _parse_verdict_json(resp.choices[0].message.content or "")
+    return _parse_verdict_json(reply.text)
 
 
 def _call_anthropic(image_path: str) -> tuple[str, float, str]:

@@ -243,13 +243,12 @@ Class: **D** = deterministic $0 metric computed in code and handed over as fact 
 
 ## 6. Persona spec — what makes a hero HUMAN rather than a rubric-follower
 
-Current personas are good on *error class* and weak on *personhood*. The schema below extends `hero_users/personas/*.yaml`; existing fields are kept.
+Current personas are good on *error class* and weak on *personhood*. The schema below extends `hero_users/personas/*.yaml`; existing fields are kept. A key enters a persona file only with what consumes it: rendered by `story_judge.load_persona` or read by named code (`story_judge._RENDERED_KEYS`, `_READ_BY`), and `tests/test_a_hero_persona_can_actually_judge.py` fails on any other. The anti-self-preference rule is not a per-persona key: `story_judge` refuses a judge model of the family that wrote the script, for every reviewer, and the known-bad cases live in `hero_users/calibration/README.md`.
 
 ```yaml
 # hero_users/personas/sofia-creator.yaml  (v2 — new fields marked +)
 name: Sofia
 archetype: Creator / social-short lens
-model_family_must_differ_from_generator: true
 
 + biography: >
     28, Lisbon. Runs a 41k-follower science-explainer account she started in 2023 after quitting a
@@ -305,7 +304,6 @@ verdict_question: "Would I post this on my own account, and would the first 3 se
     - anchoring_memory_cited
     - ship_or_reject
 
-known_bad_fixture:  "..."           # she MUST reject (rubber-stamp gate)
 + known_good_fixture: "..."         # she MUST ship (over-harshness gate — proves discrimination, not grumpiness)
 ```
 
@@ -331,7 +329,7 @@ A gate that lies is worse than no gate. Nothing in this system may gate a ship u
 - A monotone sine narration → prosody gate fails; a real human clip → passes.
 Any metric without a premise test is diagnostic-only and cannot gate.
 
-**C1 — Rubber-stamp gate (already built, extend).** Each persona critiques its own `known_bad_fixture` and must reject it AND name the planted defect. Add `eaf99101` as the **temporal** known-bad — the one fixture whose only defect is boredom, which no reader-of-frames can catch (must be caught by sofia, maya, marcus, aarav). Re-run on ANY persona/prompt/model edit.
+**C1 — Rubber-stamp gate (already built, extend).** Each persona critiques its own known-bad case (`hero_users/calibration/README.md`) and must reject it AND name the planted defect. Add `eaf99101` as the **temporal** known-bad — the one fixture whose only defect is boredom, which no reader-of-frames can catch (must be caught by sofia, maya, marcus, aarav). Re-run on ANY persona/prompt/model edit.
 
 **C2 — Matched-pair (hidden reference + low anchor), $0, no generation.** Take a real GOOD artifact; produce a **boring twin** by deterministic ffmpeg edit — freeze frames to force a 60s static hold, changing nothing else. Run both, blind, in randomized order, in the same session.
 Required: reject the twin, ship the original, and the stated reason must be the temporal defect. Score separation ≥ 2.0/5. This is the strongest test in the suite because the *only* variable is the one the AI is structurally blind to.

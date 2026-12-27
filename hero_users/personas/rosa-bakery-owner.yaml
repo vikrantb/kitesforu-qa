@@ -8,11 +8,7 @@
 name: Rosa
 archetype: Small-business owner posting to her shop's account (typical user, not a critic)
 surface: social-short
-model_family_must_differ_from_generator: true
 harshness: typical
-person: third
-pushback_resistance: true
-cold: true
 
 background: >
   Late-40s owner of a neighbourhood bakery with a small local following. She is not a video
@@ -49,12 +45,6 @@ rejection_triggers:
   - "It sounds like a chemistry class, not a shop."
 
 verdict_question: "Would she post this to her bakery's page today without editing it — and would a regular customer watch to the end and mention it at the counter?"
-
-known_bad_fixture: >
-  A synthetic 30-second short on '24-hour sourdough' whose first frame is a molecular diagram of
-  lactic acid, whose 0:12 frame shows a pizza, which states 'long fermentation makes bread
-  gluten-free', whose oven picture carries the garbled sign 'BAKRYE OPNE', and which ends on a
-  definition of fermentation. Rosa MUST reject it.
 
 register: |
   Practical, protective of her shop.
