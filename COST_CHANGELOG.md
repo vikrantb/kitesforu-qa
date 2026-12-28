@@ -2,12 +2,13 @@
 
 Per Tenet 7 (cost transparency): every change affecting per-unit cost is documented here.
 
-## 2026-12-28 — a social short can be judged by seven personas, up from five (no provider call; more reviewer tokens)
+## 2026-12-28 — a social short can be judged by seven personas, up from five (more reviewer tokens, not measured; no product call)
 
 **Files:** `hero_users/personas/tess-feed-scroller.yaml`, `hero_users/personas/ines-video-maker.yaml` (both added in #242),
 `hero_users/README.md`, this entry.
-COST-NEUTRAL on every provider account because a persona is a review agent and calls no provider. Two more agents watch
-a short when all are asked for: their tokens are not measured here. Pricing-page implication: none.
+A review costs more: two more review agents watch a short when the typical users are asked for too. Each is one Claude
+agent that reads the brief and the frames; its tokens were not measured, so no dollar figure is given. No product job
+calls a persona, so what a user's job costs does not change. Pricing-page implication: none.
 
 ## 2026-12-16 — story_judge judges a script a Google model wrote with gpt-5.4-mini rather than refusing it (at most ~$0.0759 a judged Google-written job, against $0 refused on this stack and at most ~$0.0416 on Gemini Flash before it; every other job unchanged)
 
