@@ -29,11 +29,21 @@ ENOUGH_PAIRS = 8
 #: A reviewer agreeing with people less often than this is not one to steer by.
 TRUSTED_SHARE = 0.75
 
-_A_MODEL = re.compile(r"\b(ai|llm|model|gpt|gemini|claude|persona|critic|judge|agent)\b", re.IGNORECASE)
+_A_MODEL = re.compile(
+    r"\b(ai|a\.i\.|llms?|(language |ai )model|(chat)?gpt[\w.-]*|openai|gemini|claude|anthropic"
+    r"|sonnet|opus|haiku|fable|grok|llama|mistral|personas?|hero (users?|critics?|panel))\b",
+    re.IGNORECASE,
+)
+_PERSONAS_DIR = Path(__file__).resolve().parent.parent / "hero_users" / "personas"
 
 
 class EvidenceError(ValueError):
     """The human evidence or the reviews cannot be used as given."""
+
+
+def _is_a_model(who: str) -> bool:
+    """Whether ``who`` names a model or one of our own personas. A person's job ("a film critic") is a person."""
+    return bool(_A_MODEL.search(who)) or who.lower() in {p.stem for p in _PERSONAS_DIR.glob("*.yaml")}
 
 
 def human_pairs(rows: Iterable[dict[str, Any]]) -> list[tuple[str, str]]:
@@ -43,7 +53,7 @@ def human_pairs(rows: Iterable[dict[str, Any]]) -> list[tuple[str, str]]:
         better, worse, who = (str(row.get(k) or "").strip() for k in ("preferred", "over", "who"))
         if not better or not worse or better == worse:
             raise EvidenceError(f"a pair needs two different pieces: {row}")
-        if not who or _A_MODEL.search(who):
+        if not who or _is_a_model(who):
             raise EvidenceError(f"'who' must name the person or people who chose, got {who!r}")
         if (worse, better) in pairs:
             raise EvidenceError(f"people chose both ways between {better} and {worse}: settle it before using it")
