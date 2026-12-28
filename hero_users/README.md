@@ -9,7 +9,7 @@ finds no fault**. This is the QA-repo home for the personas + rubric; the standi
 Full design: `kitesforu-docs/proposals/hero-user-verification-system-2026-07-15/`.
 
 ## Layers
-1. **Personas** (`personas/*.yaml`) — 7 expert heroes (`harshness: high`) and 4 typical users (`harshness: typical`),
+1. **Personas** (`personas/*.yaml`) — 8 expert heroes (`harshness: high`) and 5 typical users (`harshness: typical`),
    each = home_domain × error_class × verdict_question. Every key is rendered into the critic's brief
    (`story_judge.load_persona`) or read by named code; the persona test fails on a key nothing reads. The brief's
    closing lines hold the anti-sycophancy behaviour for all of them (sees only the artifact, holds under pushback),
@@ -27,7 +27,7 @@ On ANY user-facing change, the relevant hero(es) auto-verify as an extra assuran
 
 | Surface / artifact              | Primary persona | Also route |
 |---|---|---|
-| Social short (9:16)             | **Sofia** (creator) | Maya (finishability), Marcus (if technical claims/numbers), Aarav (narration) |
+| Social short (9:16)             | **Sofia** (creator), **Ines** (how the idea is built) | Maya (finishability), Marcus (if technical claims/numbers), Aarav (narration) |
 | Interview-prep (topic/resume)   | **Priya** (job seeker) | Marcus (technical correctness) |
 | Course / Class / corporate      | **Elena** (L&D) | Marcus (technical), Aarav (audio) |
 | Car-Mode / podcast / any audio  | **Aarav** (ESL/audio) | — |
@@ -48,7 +48,7 @@ audio-only job the workflow keeps them and drops the experts who judge frames.
 
 | Surface | Typical user |
 |---|---|
-| `social-short` (9:16) | **Rosa** (bakery owner posting for her shop; watches) |
+| `social-short` (9:16) | **Tess** (scrolling a feed, asked for nothing; watches), **Rosa** (bakery owner posting for her shop; watches) |
 | `audio` (podcast, an audio episode played in Car-Mode) | **Dev** (commuter learning by ear) |
 | `episode` | **Dev**, **Walter** (curious history retiree); both listen |
 | `story` (a Bedtime episode; experts Nadia and Aarav) | **Grace** (parent at bedtime; listens) |
