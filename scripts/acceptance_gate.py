@@ -1084,8 +1084,9 @@ def _typical_user_brief(*, audio_only: bool) -> tuple[str, str]:
                    "by design. Listen to the master at `audio_url` ONCE, start to finish, as you would in your car "
                    "or at home, with `transcript` beside it. Note the second you would have switched it off "
                    "(stopped_at_s; null if you would finish). Then say plainly, in your own words: did it do what "
-                   "you asked for, was it interesting, would you finish it (would_finish), would you share it "
-                   "(would_share)? You owe it nothing. Name what lost you, with its timestamp, before any verdict.\n\n")
+                   "you asked for (skip this if you asked for nothing), was it interesting, would you finish it "
+                   "(would_finish), would you share it (would_share)? You owe it nothing. Name what lost you, "
+                   "with its timestamp, before any verdict.\n\n")
         base = ("Run the TYPICAL USER: a fresh agent, as the person above, LISTENS to the master at audio_url ONCE, "
                 "start to finish, with local tools only ($0: ffmpeg, a local whisper with word timestamps; never a "
                 "paid transcription API), and answers stopped_at_s, would_finish and would_share. The job has no "
@@ -1097,7 +1098,8 @@ def _typical_user_brief(*, audio_only: bool) -> tuple[str, str]:
                "(the video the player streams) and in `frames_dir/captioned/` (the captioned MP4, when it is its own "
                "file) are it, sampled across its full length. Watch it ONCE, in order, start to finish, as you would "
                "on your phone. Note the second you would have scrolled away (stopped_at_s; null if you would "
-               "finish). Then say plainly, in your own words: did it do what you asked for, was it interesting, would "
+               "finish). Then say plainly, in your own words: did it do what you asked for "
+               "(skip this if you asked for nothing), was it interesting, would "
                "you finish it (would_finish), would you share it (would_share)? You owe it nothing. Name what lost "
                "you, with its frame, before any verdict.\n\n")
     base = ("Run the TYPICAL USER: a fresh vision agent, as the person above, watches the frames in frames_dir (and "
@@ -1116,7 +1118,8 @@ def main() -> int:
         "--persona", default="",
         help=("Review as a HERO USER from hero_users/personas/ (nadia-story-listener, "
               "sofia-creator, aarav-audio, elena-ld, maya-student, marcus-technical, "
-              "priya-jobseeker; or a typical user: rosa-bakery-owner, dev-commuter, grace-bedtime-parent, "
+              "priya-jobseeker, ines-video-maker; or a typical user: tess-feed-scroller, "
+              "rosa-bakery-owner, dev-commuter, grace-bedtime-parent, "
               "walter-history-retiree). Rule 02 routes story->Nadia, social-short->Sofia, audio->Aarav. A typical "
               "user (harshness: typical) gets the ordinary-person brief, never the refute one. "
               "Omitted = the generic adversary brief alone."),

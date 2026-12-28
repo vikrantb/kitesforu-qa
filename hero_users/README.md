@@ -37,7 +37,7 @@ On ANY user-facing change, the relevant hero(es) auto-verify as an extra assuran
 | ANY narrated artifact           | add **Aarav**  | — (audio-only + end-decay + voice/gender) |
 
 ## TYPICAL USERS — ordinary people beside the expert critics
-The seven heroes above are demanding experts. Typical users (`harshness: typical`) are ordinary people with a real
+The eight heroes above are demanding experts. Typical users (`harshness: typical`) are ordinary people with a real
 reason to use the product, judging "did this do what I expected, was it interesting, would I finish it, would I share
 it" (founder 2026-11-24). The workflow adds them with `typical: true`; they watch or listen once as themselves and name
 the second they would stop. The persona runners read `harshness`: `acceptance_gate.py --persona` gives a typical user

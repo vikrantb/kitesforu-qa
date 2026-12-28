@@ -39,10 +39,36 @@ def test_a_piece_it_never_scored_is_counted_not_guessed():
     assert (r["pairs"], r["not_scored"]) == (2, ra.ENOUGH_PAIRS - 2)
 
 
-@pytest.mark.parametrize("who", ["", "an AI viewer", "gemini", "the persona panel"])
-def test_a_models_opinion_is_refused_as_human_evidence(who):
+@pytest.mark.parametrize("who", ["", "an AI viewer", "ChatGPT", "gemini_pro", "a vision model", "an A.I. viewer",
+                                 "sofia-creator", "the critic", "viewers and gemini", "viewer opus", "viewer 0"])
+def test_only_the_founder_and_viewers_count_as_people(who):
     with pytest.raises(ra.EvidenceError, match="who"):
         ra.human_pairs([{"preferred": "a", "over": "b", "who": who}])
+
+
+@pytest.mark.parametrize("who", ["founder", "viewers", "viewer 1", "viewer 12"])
+def test_the_founder_and_any_viewer_are_accepted(who):
+    assert ra.human_pairs([{"preferred": "a", "over": "b", "who": who}]) == [("a", "b")]
+
+
+@pytest.mark.parametrize("right,verdict", [(6, "chooses like people"), (5, "does not choose like people")])
+def test_trust_starts_at_three_pairs_in_four(right, verdict):
+    rows = [r for i in range(8) for r in (
+        {"reviewer": "x", "piece": f"good-{i}", "score": 4 if i < right else 1},
+        {"reviewer": "x", "piece": f"bad-{i}", "score": 2})]
+    people = [{"preferred": f"good-{i}", "over": f"bad-{i}", "who": "viewers"} for i in range(8)]
+    assert ra.report(people, rows)["x"]["verdict"] == verdict
+
+
+def test_a_piece_scored_twice_counts_as_its_mean():
+    rows = [{"reviewer": "x", "piece": "a", "score": s} for s in (5, 1)]
+    assert ra.mean_scores(rows) == {"x": {"a": 3.0}}
+
+
+@pytest.mark.parametrize("score", [None, "4", True, float("nan"), float("inf")])
+def test_a_score_that_is_no_number_is_refused(score):
+    with pytest.raises(ra.EvidenceError, match="number"):
+        ra.mean_scores([{"reviewer": "x", "piece": "a", "score": score}])
 
 
 def test_people_who_chose_both_ways_settle_nothing():
