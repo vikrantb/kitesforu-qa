@@ -6,11 +6,13 @@ compares each reviewer's scores with pairs that PEOPLE already decided.
 
     python3 scripts/reviewer_agreement.py --people pairs.json --reviews reviews.json
 
-pairs.json    [{"preferred": "piece-a", "over": "piece-b", "who": "founder | viewers | ...", "why": "their words"}]
+pairs.json    [{"preferred": "piece-a", "over": "piece-b", "who": "founder | viewers | viewer 1 | viewer 2 ...",
+                "why": "their words"}]
 reviews.json  [{"reviewer": "sofia-creator", "piece": "piece-a", "score": 4.2}]  one or more per reviewer and piece
 
-``who`` names a person or people. A model's opinion is refused there: a reviewer checked against another model is an
-echo. This repo is public, so both files stay outside it when they describe a real person's piece.
+``who`` is one of those words and nothing else. A list of model names to refuse always misses the next one, and a
+reviewer checked against another model is an echo; a number also keeps a viewer's name out. This repo is public, so
+both files stay outside it when they describe a real person's piece.
 """
 
 from __future__ import annotations
@@ -29,32 +31,22 @@ ENOUGH_PAIRS = 8
 #: A reviewer agreeing with people less often than this is not one to steer by.
 TRUSTED_SHARE = 0.75
 
-_A_MODEL = re.compile(
-    r"\b(ai|a\.i\.|llms?|(language |ai )model|(chat)?gpt[\w.-]*|openai|gemini|claude|anthropic"
-    r"|sonnet|opus|haiku|fable|grok|llama|mistral|personas?|hero (users?|critics?|panel))\b",
-    re.IGNORECASE,
-)
-_PERSONAS_DIR = Path(__file__).resolve().parent.parent / "hero_users" / "personas"
+_A_PERSON = re.compile(r"founder|viewers|viewer [1-9][0-9]*")
 
 
 class EvidenceError(ValueError):
     """The human evidence or the reviews cannot be used as given."""
 
 
-def _is_a_model(who: str) -> bool:
-    """Whether ``who`` names a model or one of our own personas. A person's job ("a film critic") is a person."""
-    return bool(_A_MODEL.search(who)) or who.lower() in {p.stem for p in _PERSONAS_DIR.glob("*.yaml")}
-
-
 def human_pairs(rows: Iterable[dict[str, Any]]) -> list[tuple[str, str]]:
-    """The (preferred, over) pairs people decided. Raises on a pair a model decided, or two that contradict."""
+    """The (preferred, over) pairs people decided. Raises on a pair decided by anyone else, or two that contradict."""
     pairs: list[tuple[str, str]] = []
     for row in rows:
         better, worse, who = (str(row.get(k) or "").strip() for k in ("preferred", "over", "who"))
         if not better or not worse or better == worse:
             raise EvidenceError(f"a pair needs two different pieces: {row}")
-        if not who or _is_a_model(who):
-            raise EvidenceError(f"'who' must name the person or people who chose, got {who!r}")
+        if not _A_PERSON.fullmatch(who):
+            raise EvidenceError(f"'who' must be founder, viewers or a numbered viewer such as 'viewer 1', got {who!r}")
         if (worse, better) in pairs:
             raise EvidenceError(f"people chose both ways between {better} and {worse}: settle it before using it")
         if (better, worse) not in pairs:

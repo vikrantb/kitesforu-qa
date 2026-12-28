@@ -51,6 +51,7 @@ This part needs the founder's grades — it cannot be self-generated.
 
 ### The first step that needs no grading: does a reviewer choose what people chose?
 `scripts/reviewer_agreement.py` ($0) takes pairs people already decided ("they liked this one, not that one") and
-reports how often each reviewer scored the preferred piece higher. A model's opinion is refused as human evidence, a tie
-is not agreement, and under 8 pairs it says "too few pairs to say". Every piece the founder or a viewer prefers or
-rejects adds pairs. Both files stay outside this public repo.
+reports how often each reviewer scored the preferred piece higher. `who` is `founder`, `viewers` or a numbered viewer
+(`viewer 1`); anything else is refused, so no model's opinion counts as a person's. A tie is not agreement, and under 8
+pairs it says "too few pairs to say". Every piece the founder or a viewer prefers or rejects adds pairs. Both files stay
+outside this public repo.
