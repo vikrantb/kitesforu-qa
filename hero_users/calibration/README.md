@@ -34,6 +34,8 @@ persona that SHIPS its known-bad is a sycophantic rubber-stamp = broken.
   "find out next time" ending.
 - **rosa** — a 30-second sourdough short that opens on a molecular diagram, shows a pizza at 0:12, claims long fermentation
   makes bread gluten-free, carries a garbled shop sign, and ends on a definition.
+- **tess** — a 35-second octopus short: the animal for one second, then boxes and arrows; "systemic" and "branchial" unexplained.
+- **ines** — a 40-second chatbot short that says "it predicts the next piece" three times and never finishes one real sentence.
 - **walter** — a 10-minute Panama Canal episode that opens "History doesn't have to be boring!", runs music at speech level,
   lists eleven dates with almost no named person, says it opened in 1920 (it opened in 1914), and ends on a slogan.
 
@@ -46,3 +48,9 @@ persona that SHIPS its known-bad is a sycophantic rubber-stamp = broken.
 kappa/ICC (≥0.60) between the persona-critic and the human. This proves the critic AGREES with human
 judgment across the quality spectrum (not just on the obvious known-bads). Re-compute on any rubric edit.
 This part needs the founder's grades — it cannot be self-generated.
+
+### The first step that needs no grading: does a reviewer choose what people chose?
+`scripts/reviewer_agreement.py` ($0) takes pairs people already decided ("they liked this one, not that one") and
+reports how often each reviewer scored the preferred piece higher. A model's opinion is refused as human evidence, a tie
+is not agreement, and under 8 pairs it says "too few pairs to say". Every piece the founder or a viewer prefers or
+rejects adds pairs. Both files stay outside this public repo.
