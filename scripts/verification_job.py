@@ -179,9 +179,22 @@ def end_cta_parts(raw: str) -> List[str]:
     return [p for p in END_CTA_PARTS if p in asked]
 
 
+def pronunciations_to_say(raw: str) -> List[Dict[str, str]]:
+    """``--say``'s value as the request's ``pronunciations`` list: ``name=respelling``, more joined by ``;``; ``[]`` for
+    none. Raises ``argparse.ArgumentTypeError`` for an entry with either half missing."""
+    entries = []
+    for asked in filter(None, (p.strip() for p in str(raw or "").split(";"))):
+        name, _, respelling = (half.strip() for half in asked.partition("="))
+        if not name or not respelling:
+            raise argparse.ArgumentTypeError(f"--say takes name=respelling, more joined by a semicolon; not {asked!r}")
+        entries.append({"surface_form": name, "alias": respelling})
+    return entries
+
+
 def build_body(*, topic: str, duration: str, tier: str, style: str, visuals: str, fmt: str,
                content_rating: str, source_writeup: str, language: str, motion_clips: int,
-               paid_stills: str, end_cta: Sequence[str] = ()) -> Dict[str, Any]:
+               paid_stills: str, end_cta: Sequence[str] = (),
+               pronunciations: Sequence[Dict[str, str]] = ()) -> Dict[str, Any]:
     """The POST /v1/podcasts body. Key ORDER is the order this script has always sent, so a default
     run serializes to the same bytes as before this module existed."""
     body: Dict[str, Any] = {
@@ -209,6 +222,9 @@ def build_body(*, topic: str, duration: str, tier: str, style: str, visuals: str
         # CreateJobRequest.end_cta (schemas 2.90.0, api #956), stored as preferences.end_cta, which the visuals
         # worker reads to make and append the ending. Absent for no ending, so a default body is unchanged.
         body["end_cta"] = list(end_cta)
+    if pronunciations:
+        # CreateJobRequest.pronunciations: how names are said, sent to the voice step.
+        body["pronunciations"] = list(pronunciations)
     if motion_clips > 0:
         # Declared on the api's own CreateJobRequest (``visual_options: Optional[VisualOptions]``),
         # so the strict schemas model does not drop it.
@@ -1097,7 +1113,8 @@ def _plan(args: argparse.Namespace) -> Dict[str, Any]:
     body = build_body(topic=args.topic, duration=args.duration, tier=args.tier, style=args.style,
                       visuals=args.visuals, fmt=args.format, content_rating=args.content_rating,
                       source_writeup=args.source_writeup, language=args.language,
-                      motion_clips=args.motion_clips, paid_stills=args.paid_stills, end_cta=args.end_cta)
+                      motion_clips=args.motion_clips, paid_stills=args.paid_stills, end_cta=args.end_cta,
+                      pronunciations=args.say)
     payload = json.dumps(body)
     # FROM HERE ON, ONLY THE BYTES. The estimate and the ACK decision read the serialized payload,
     # never `body`, so neither can describe a request that differs from what curl sends.
@@ -1206,6 +1223,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     p.add_argument("--motion-clips", type=int, default=0, choices=(0, 1, 2, 3))
     p.add_argument("--paid-stills", default="on", choices=("on", "off"))
     p.add_argument("--end-cta", default=[], type=end_cta_parts)
+    p.add_argument("--say", default=[], type=pronunciations_to_say)
     p.add_argument("--short", default="false", choices=("true", "false"))
     p.add_argument("--workers-src", default="")
     p.add_argument("--catalog-label", default="")
