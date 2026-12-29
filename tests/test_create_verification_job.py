@@ -1068,6 +1068,25 @@ def test_visuals_auto_waits_for_the_video_it_was_run_to_exercise(harness):
     assert r2.returncode == 0 and plain.gets() == 2
 
 
+def test_a_short_waits_for_the_video_it_always_makes(harness):
+    """A born-short makes a video whatever its visuals flags: the visuals worker exempts a short from the audio-only
+    opt-out. `--short` alone sends visuals_opt_out, so the wait used to stop at the audio and print "Grade it" while
+    the short's video was still rendering."""
+    harness.statuses([snap("running"),
+                      snap("completed", visual_status="done", video_status="rendering"),
+                      snap("completed", video=True, video_status="ready", hero=0)])
+    r = harness.run("--short", "--wait")
+    assert r.returncode == 0, (r.returncode, r.stdout, r.stderr)
+    assert harness.gets() == 5, "the wait stopped on the audio, before the short's video"
+    assert "Video ready and its clip array settled" in r.stdout
+    # The control: the same reads for an episode run with no visuals flag stop at the audio, as a T3 run should.
+    (harness.root / "control").mkdir()
+    plain = Harness(harness.root / "control")
+    plain.statuses([snap("running"), snap("completed", visual_status="done", video_status="rendering")])
+    r2 = plain.run("--wait")
+    assert r2.returncode == 0 and plain.gets() == 2
+
+
 @pytest.mark.parametrize("shape,reason", [
     # af9bd9da / f27d31ee in the 2026-10-10 census: the ladder says the assembly died.
     ({"visual_status": "done", "video_status": "failed_assembly", "skip": "assembly_failed"},
