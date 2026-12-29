@@ -805,6 +805,9 @@ def test_an_id_that_is_not_one_path_segment_is_refused(flow, target_id):
                                 target_id=target_id, workers_src="", catalog_label="")
 
 
+#: The value flags only the intake takes: tests/test_verification_intake.py pins them.
+INTAKE_VALUE_FLAGS = {"--notes-file", "--intake-record"}
+
 #: Every mode, the arguments that choose it, and each flag it takes that carries a value (an export's id has its own
 #: guard, pinned above).
 VALUE_FLAGS = {
@@ -856,7 +859,7 @@ def test_every_flag_that_takes_a_value_is_guarded():
     assert {"--topic", "--dry-run", "--course-video-export|--scorm-export"} <= set(arms), sorted(arms)
     takes_value = {flag for flag, body in arms.items() if "shift 2" in body and "|" not in flag}
     guarded = {flag for flag, body in arms.items() if body.startswith('require_value "$@";')}
-    assert takes_value == guarded == set(VALUE_FLAGS["podcast"][1]), (sorted(takes_value), sorted(guarded))
+    assert takes_value == guarded == set(VALUE_FLAGS["podcast"][1]) | INTAKE_VALUE_FLAGS, (sorted(takes_value), sorted(guarded))
 
 
 #: Per flow, each value flag it takes: a value that is not its default, and the body key that carries it.
@@ -884,6 +887,7 @@ def test_the_flags_a_flow_takes_are_the_ones_its_body_carries():
     """The shell's allowlist (``_takes``) against :data:`FLAG_IN_BODY`: a flag added to a flow's list without a body
     key behind it turns this red."""
     takes = dict(re.findall(r'^  ([a-z-]+)\)\s+_takes="([^"]*)"$', SCRIPT_TEXT, flags=re.M))
+    assert "--through-intake" in takes.pop("intake"), "the intake builds its body in its own module, with its own tests"
     assert set(takes) == set(FLOWS), takes
     for flow, listed in takes.items():
         mode_flag = FLOWS[flow]["args"][0]

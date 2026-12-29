@@ -31,7 +31,7 @@ from workers.stages.audio.planned_silence import planned_non_speech_s
 rows = json.loads(sys.stdin.read())
 out = {"constants": {name: getattr(wb, name) for name in (
     "FALLBACK_PACE_WPM", "_TOLERANCE", "_SHORT_RENDER_WPM", "_SHORT_WORDS_PER_MINUTE", "_SHORT_TOLERANCE",
-    "_SHORT_ABS_CEILING_WPM", "_SHORT_BAND_MAX_SECONDS")}, "rows": {}}
+    "_SHORT_ABS_CEILING_WPM", "_SHORT_BAND_MAX_SECONDS", "_SHORT_BIAS_FROM_SECONDS")}, "rows": {}}
 for row_id, minutes, short in rows:
     ask_s = minutes * 60.0
     non_speech = planned_non_speech_s(ask_s, audio_config=None, preferences=None)
@@ -74,6 +74,7 @@ def test_the_mirrored_constants_are_the_workers_own(workers_numbers):
     assert length_budget.SHORT_TOLERANCE == c["_SHORT_TOLERANCE"]
     assert length_budget.SHORT_ABS_CEILING_WPM == c["_SHORT_ABS_CEILING_WPM"]
     assert length_budget.SHORT_BAND_MAX_SECONDS == c["_SHORT_BAND_MAX_SECONDS"]
+    assert length_budget.SHORT_BIAS_FROM_SECONDS == c["_SHORT_BIAS_FROM_SECONDS"]
 
 
 def test_every_rows_planned_non_speech_is_the_workers_own(workers_numbers):

@@ -30,6 +30,8 @@ SHORT_WORDS_PER_MINUTE = 165
 SHORT_TOLERANCE = 0.10
 SHORT_ABS_CEILING_WPM = 196
 SHORT_BAND_MAX_SECONDS = 90.0
+#: A short of under this length is aimed at its voice's own pace: the bias above keeps longer ones over 61 seconds.
+SHORT_BIAS_FROM_SECONDS = 60.0
 
 #: Seconds of non-speech the workers plan around a take of each asked length (in seconds) when no job config is
 #: known: ``planned_non_speech_s(ask_s, audio_config=None, preferences=None)``. One entry per length the eval set
@@ -87,6 +89,8 @@ def audio_word_budget(minutes: float, *, short_form: bool, non_speech_s: float) 
     if band_cap is not None:
         abs_ceiling_wpm = voice_wpm * (SHORT_ABS_CEILING_WPM / SHORT_RENDER_WPM)
         ceiling = min(ceiling, max(target, int(round(minutes * abs_ceiling_wpm))), band_cap)
+        if target_s < SHORT_BIAS_FROM_SECONDS:
+            target = max(floor, int(round(target * SHORT_RENDER_WPM / SHORT_WORDS_PER_MINUTE)))
     return WordBudget(target=target, floor=floor, ceiling=ceiling)
 
 
