@@ -62,7 +62,8 @@
 #     brief, so its length is the brief's: say it in the idea ("a 30-second ..."). It is priced at --duration minutes
 #     (default 0.5, a free account's longest) and the quality the person picks (--tier; untouched sends none, which the
 #     api runs as medium, so the default run needs the ACK), and it stops before Create on a brief longer than that
-#     or not a short or an episode. It takes --topic --duration --tier --language --wait --intake-record, the owner
+#     or not a short or an episode. --notes-file <text> is what the person pasted beside the idea, and --no-music their
+#     music switch turned off. It also takes --topic --duration --tier --language --wait --intake-record, the owner
 #     flags and --dry-run. A real run needs --intake-record: the file it writes holds the questions asked, the brief
 #     card, the answers sent and the wait of each step, and with --wait the wait to the finished piece. A test_… owner
 #     has no Clerk email, so the creation gate reads the address from --on-behalf-of-email.
@@ -125,6 +126,8 @@ SLEEP_PID=""
 # A --through-intake run that waits: once its wait has begun, every way the script ends writes into the intake record
 # how the wait ended and how long it was from Begin (verification_intake.py record-finish), here in the one trap.
 INTAKE_RECORD=""
+NOTES_FILE=""
+NO_MUSIC=""
 INTAKE_WAIT_BEGAN=""
 finish() { EXPLAINED="true"; exit "$1"; }
 on_exit() {
@@ -276,6 +279,8 @@ while [[ $# -gt 0 ]]; do
     --dry-run)  DRY_RUN="true"; shift ;;
     --course)   set_mode course --course; shift ;;
     --through-intake) set_mode intake --through-intake; shift ;;
+    --notes-file) require_value "$@"; NOTES_FILE="$2"; shift 2 ;;  # text pasted beside the idea (--through-intake)
+    --no-music) NO_MUSIC=true; shift ;;  # the person turned music off (--through-intake)
     --intake-record) require_value "$@"; INTAKE_RECORD="$2"; shift 2 ;;  # where a --through-intake run writes its record
     --class)    set_mode class --class; shift ;;
     --writeup)  set_mode writeup --writeup; shift ;;
@@ -356,8 +361,8 @@ case "$MODE" in
                 _carries="the course id and the owner" ;;
   scorm-export) _takes="--scorm-export"
                 _carries="the class id and the owner" ;;
-  intake)       _takes="--through-intake --topic --duration --tier --language --wait --intake-record"
-                _carries="the idea, the longest length priced, the quality and language the person picks, and the owner" ;;
+  intake)       _takes="--through-intake --topic --notes-file --no-music --duration --tier --language --wait --intake-record"
+                _carries="the idea and its notes, the music choice, the longest length priced, the quality and language the person picks, and the owner" ;;
 esac
 if [[ -n "$_takes" ]]; then
   _takes="$_takes --on-behalf-of --on-behalf-of-email --dry-run"
@@ -389,6 +394,9 @@ if [[ "$MODE" == "intake" ]]; then
   fi
 elif [[ -n "$INTAKE_RECORD" ]]; then
   echo "--intake-record is the record of a --through-intake run, and this run has no intake. Nothing was sent." >&2
+  exit 1
+elif [[ -n "$NOTES_FILE" || "$NO_MUSIC" == "true" ]]; then
+  echo "--notes-file and --no-music are choices of the intake: add --through-intake. Nothing was sent." >&2
   exit 1
 fi
 # The class orchestrator creates each lesson as --course's creates each episode: SERVICE_API_KEY and X-On-Behalf-Of
@@ -496,7 +504,7 @@ if [[ "$MODE" == "course" ]]; then
     || { echo "Refusing: the course request could not be built and priced (reason above). Nothing was sent." >&2; exit 1; }
 elif [[ "$MODE" == "intake" ]]; then
   PLAN=$("$PLAN_PY" "$HERE/verification_intake.py" plan "--topic=$TOPIC" "--duration=$DURATION" \
-    "--tier=$INTAKE_TIER" "--language=$INTAKE_LANGUAGE" \
+    "--tier=$INTAKE_TIER" "--language=$INTAKE_LANGUAGE" "--notes-file=$NOTES_FILE" ${NO_MUSIC:+--no-music} \
     "--workers-src=$WORKERS_SRC_FOR_PLAN" "--catalog-label=$CATALOG_LABEL") \
     || { echo "Refusing: the intake run could not be planned and priced (reason above). Nothing was sent." >&2; exit 1; }
 elif [[ -n "$FLOW" ]]; then

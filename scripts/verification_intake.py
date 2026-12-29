@@ -67,6 +67,8 @@ TRIAL_PATH = "/v1/me/free-trial-status"
 UNDERSTAND_PATH = "/v1/create/understand"
 ANSWER_PATH = "/v1/create/understand/answer"
 EXECUTE_PATH = "/v1/create/execute"
+#: The api's bound on ``UnderstandRequest.detail``, the notes a person pastes beside the idea.
+NOTES_MAX_CHARS = 50_000
 
 #: The platforms the Canvas starts with (frontend ``multiFormatPlatforms.ts`` ``DEFAULT_MULTI_FORMATS``), which an
 #: untouched Create sends as ``content_spec.platforms``.
@@ -104,12 +106,12 @@ CREATED, NOTHING_CREATED, MAY_EXIST = 0, 10, 18
 # The requests
 # ---------------------------------------------------------------------------------------------
 
-def understand_body(idea: str) -> Dict[str, Any]:
-    """The ``POST /v1/create/understand`` body for a person who typed ``idea`` and nothing else."""
-    return {"idea": idea}
+def understand_body(idea: str, notes: str = "") -> Dict[str, Any]:
+    """The ``POST /v1/create/understand`` body for a person who typed ``idea`` and pasted ``notes``, if any."""
+    return {"idea": idea, "detail": notes} if notes.strip() else {"idea": idea}
 
 
-def execute_body(session_id: str, *, tier: str = "", language: str = "") -> Dict[str, Any]:
+def execute_body(session_id: str, *, tier: str = "", language: str = "", no_music: bool = False) -> Dict[str, Any]:
     """The ``POST /v1/create/execute`` body an untouched Canvas sends for ``session_id``, in the frontend's key order.
 
     ``tier`` and ``language`` are the person's picks; empty means the control was left alone and sends nothing."""
@@ -119,6 +121,8 @@ def execute_body(session_id: str, *, tier: str = "", language: str = "") -> Dict
     if tier:
         body["quality_tier"] = tier
         body["economy_mode"] = tier == "low"
+    if no_music:
+        body["music"] = False
     return body
 
 
@@ -172,13 +176,16 @@ def piece_estimate(workers_src: str, body: Dict[str, Any]) -> vj.Estimate:
 
 
 def plan(*, topic: str, duration: str, tier: str, language: str, workers_src: str,
-         catalog_label: str = "") -> Dict[str, Any]:
+         catalog_label: str = "", notes: str = "", no_music: bool = False) -> Dict[str, Any]:
     """The requests of one intake run, its estimate and its ACK decision, as the shell reads them."""
     if not topic.strip():
         raise ValueError("--topic is the idea the person types, and it is empty")
+    if len(notes) > NOTES_MAX_CHARS:
+        raise ValueError(f"--notes-file holds {len(notes)} characters and the api reads {NOTES_MAX_CHARS}")
     longest = float(duration)
-    payload = json.dumps({"understand": understand_body(topic),
-                          "execute": execute_body(SESSION_PLACEHOLDER, tier=tier, language=language)})
+    payload = json.dumps({"understand": understand_body(topic, notes),
+                          "execute": execute_body(SESSION_PLACEHOLDER, tier=tier, language=language,
+                                                  no_music=no_music)})
     body = priced_body(tier=tier, duration=longest)
     needs_ack, reason = vj.ack_decision(body)
     est = piece_estimate(workers_src, body)
@@ -480,6 +487,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     p.add_argument("--duration", required=True, help="the longest piece the run may make, in minutes")
     p.add_argument("--tier", default="", help="the quality the person picked; empty: untouched (medium)")
     p.add_argument("--language", default="", help="the language the person picked; empty: untouched")
+    p.add_argument("--notes-file", default="", help="the text the person pasted beside the idea")
+    p.add_argument("--no-music", action="store_true", help="the person turned music off")
     p.add_argument("--workers-src", default="")
     p.add_argument("--catalog-label", default="")
 
@@ -501,8 +510,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     if args.cmd == "plan":
         try:
             out = plan(topic=args.topic, duration=args.duration, tier=args.tier, language=args.language,
-                       workers_src=args.workers_src, catalog_label=args.catalog_label)
-        except (vj.PricingUnavailable, ValueError) as exc:
+                       workers_src=args.workers_src, catalog_label=args.catalog_label, no_music=args.no_music,
+                       notes=Path(args.notes_file).read_text(encoding="utf-8") if args.notes_file else "")
+        except (vj.PricingUnavailable, ValueError, OSError) as exc:
             print(f"cannot plan this intake run: {exc}", file=sys.stderr)
             return 1
         print(json.dumps(out))

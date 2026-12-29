@@ -378,6 +378,31 @@ def test_a_picked_tier_and_language_reach_create_and_a_low_short_piece_needs_no_
     assert "would need the ACK" not in r.stderr and "quality_tier=low (picked)" in r.stderr
 
 
+def test_the_notes_and_the_music_switch_reach_the_requests(harness, workers_src, tmp_path):
+    notes = tmp_path / "notes.txt"
+    notes.write_text("The harbour bell rang 41 times.", encoding="utf-8")
+    env = {"WORKERS_SRC": workers_src}
+    r = harness.run(*INTAKE, "--notes-file", str(notes), "--no-music", "--dry-run", env=env)
+    assert r.returncode == 0, r.stderr
+    sent = json.loads(r.stdout)
+    assert sent["understand"]["detail"] == "The harbour bell rang 41 times." and sent["execute"]["music"] is False
+    untouched = json.loads(harness.run(*INTAKE, "--dry-run", env=env).stdout)
+    assert "detail" not in untouched["understand"] and "music" not in untouched["execute"]
+
+
+@pytest.mark.parametrize("flag", [("--notes-file", "x.txt"), ("--no-music",)])
+def test_the_notes_and_the_music_switch_are_refused_without_the_intake(harness, flag):
+    r = harness.run(*flag, "--dry-run")
+    assert r.returncode == 1 and "add --through-intake" in r.stderr, r.stderr
+
+
+def test_notes_the_api_would_refuse_are_refused_before_anything_is_sent(harness, workers_src, tmp_path):
+    notes = tmp_path / "long.txt"
+    notes.write_text("a" * (vi.NOTES_MAX_CHARS + 1), encoding="utf-8")
+    r = harness.run(*INTAKE, "--notes-file", str(notes), "--dry-run", env={"WORKERS_SRC": workers_src})
+    assert r.returncode == 1 and "the api reads 50000" in r.stderr, r.stderr
+
+
 #: Each refusal the plain path makes, beside the same refusal on the intake path: (plain args, intake args, exit).
 SAME_REFUSALS = [
     (("--tier", "medium"), (), 3),                                              # the founder ACK
@@ -499,8 +524,8 @@ def test_every_key_the_run_sends_is_one_the_api_declares():
     execute = _origin_main(API_REPO, "src/api/routes/smart_create.py")
     assert f'"{vi.UNDERSTAND_PATH}"' in understand and f'"{vi.ANSWER_PATH}"' in understand
     assert f'"{vi.EXECUTE_PATH}"' in execute
-    assert set(vi.understand_body(IDEA)) <= _model_fields(understand, "UnderstandRequest")
-    assert set(vi.execute_body("s", tier="low", language="hi-IN")) <= _model_fields(execute, "ExecuteRequest")
+    assert set(vi.understand_body(IDEA, "notes")) <= _model_fields(understand, "UnderstandRequest")
+    assert set(vi.execute_body("s", tier="low", language="hi-IN", no_music=True)) <= _model_fields(execute, "ExecuteRequest")
     users = _origin_main(API_REPO, "src/api/routes/users.py")
     assert f'"{vi.TRIAL_PATH}"' in users and "exhausted" in _model_fields(users, "FreeTrialStatusResponse")
 
