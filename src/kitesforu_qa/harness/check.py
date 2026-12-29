@@ -8,11 +8,11 @@ images) are the bulk; ``judge`` checks defer to a LOCAL agent (see ``harness/jud
 
 Authoring a check is one decorated function — the contract every check (yours or a peer's) uses:
 
-    @check("explainer.has_example", dimension="content", genre="explainer", severity="high")
-    def has_example(art):
-        "An explainer must give at least one concrete example."
-        n = art.script_text.lower().count("for example") + art.script_text.lower().count("imagine")
-        return n >= 1, f"{n} example markers"
+    @check("example.no_flat_opening", dimension="content", genre="explainer", severity="high")
+    def no_flat_opening(art):
+        "An explainer must not open on a flat 'today we'll discuss' frame."
+        flat = art.script_text.lower().startswith("today we")
+        return not flat, "flat opening" if flat else "ok"
 
 The fn receives an ``Artifact`` and returns: ``bool`` | ``(bool, evidence)`` |
 ``(bool, score, evidence)`` | ``CheckResult`` | ``None``. Raise ``harness.skip(reason)`` when the

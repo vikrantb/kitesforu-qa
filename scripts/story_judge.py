@@ -16,11 +16,15 @@ explicitly OUT OF SCOPE — they are graded elsewhere (``audio_quality_judge.py`
 The question here is the one the founder asked: *as a piece of writing, is this worth listening to,
 and does it deliver what the user asked for?*
 
-WHY A DIFFERENT MODEL FAMILY. The pipeline's own authors and most of our tooling are Claude. A
-Claude script graded by Claude is an echo chamber (`peer-session-collaboration.md`: "you share the
-same model, so a naive review is an echo"). This judge calls **Gemini on Vertex** — a genuinely
-different family — and is told to default to criticism. Model is overridable, but the DEFAULT must
-stay off the family that wrote the thing being judged.
+WHY A DIFFERENT MODEL FAMILY. A script graded by a model of the family that wrote it is an echo
+chamber (`peer-session-collaboration.md`: "you share the same model, so a naive review is an
+echo"). The producer routes script writing across three families and records the writer on the
+job doc (`kitesforu_qa.script_writer`), so the rule is ENFORCED, for every reviewer, before any
+model call: ``judge_job`` raises :class:`SameFamilyJudge` when the judge model's family wrote any
+of the script's text, or when the doc names no writer to compare against. This judge calls
+**Gemini on Vertex** or an **OpenAI** model (``call_judge``). Without ``--model`` a job is judged by
+the first of ``JUDGE_MODELS`` whose family wrote none of its script, so a script a Google model
+wrote goes to gpt-5.4-mini rather than being graded by its own family or by no one.
 
 ANTI-SYCOPHANCY IS THE WHOLE DESIGN, not a line in the prompt:
   * the judge never sees the topic's marketing framing as praise, only as a CONTRACT to check;
@@ -38,10 +42,12 @@ founder's complaint is really about, for EVERY genre:
     delivered a fiction vignette. The user did not get what they asked for.)
   * ``substance`` — is there anything here, or is it atmosphere with no content?
 
-COST: **two** Gemini Flash calls per judged job — ``classify()`` then ``call_judge()``, both from
-``judge_job`` (~$0.001 together). The header said "one" until the #172 cost lens counted them; it
+COST: **two** calls per judged job — ``classify()`` then ``call_judge()``, both from ``judge_job``
+(~$0.001 together on Gemini Flash). A script a Google model wrote makes them on gpt-5.4-mini, whose
+$0.75/$4.50 per 1M tokens is 2.5x Flash's input and 1.8x its output. The header said "one" until the #172 cost lens counted them; it
 was stale, not a new cost. This is a T2 judgment tier on an EXISTING artifact — no generation, no
-re-render. Reuses the persisted ``outputs.script`` and never creates a job (test-cost ladder).
+re-render. Reuses the persisted ``outputs.script`` and never creates a job (test-cost ladder). A job
+the model-family rule refuses, and every ``--dry-run``, stops before ``classify()`` and costs nothing.
 
 ``--persona`` swaps the default ``CRITIC_PERSONA`` (1179 chars) for a rendered hero-user brief and
 so grows the judge prompt: measured 2026-09-01 with ``len(load_persona(name))`` over every YAML in
@@ -57,6 +63,7 @@ USAGE
     python3 scripts/story_judge.py <job_id> [<job_id> ...]        # judge persisted scripts
     python3 scripts/story_judge.py --all-recent 20                # sweep the fleet
     python3 scripts/story_judge.py <job_id> --model gemini-2.5-pro
+    python3 scripts/story_judge.py <job_id> --persona nadia-story-listener --dry-run   # the brief, $0
 """
 
 from __future__ import annotations
@@ -64,15 +71,28 @@ from __future__ import annotations
 import argparse
 import json
 import re
-import subprocess
 import sys
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+
+# This tree's `src`, never an installed copy (as acceptance_gate.py does).
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from kitesforu_qa.model_replies import (  # noqa: E402
+    ModelCallError,
+    openai_chat_reply,
+    parse_json_reply,
+    vertex_gemini_reply,
+)
+from kitesforu_qa.script_writer import model_family, script_writers  # noqa: E402
 
 PROJECT = "kitesforu-dev"
-LOCATION = "us-central1"
-#: Deliberately NOT a Claude model — see the module docstring.
+#: The judge's own family is checked against the script writer's on every job (``same_family_refusal``).
 DEFAULT_JUDGE_MODEL = "gemini-2.5-flash"
+#: The judges ``call_judge`` has a door for, one per family, in the order a job without ``--model`` tries them: the
+#: first whose family wrote none of the script judges it.
+JUDGE_MODELS = (DEFAULT_JUDGE_MODEL, "gpt-5.4-mini")
+#: The judge's output cap on either door. A reasoning model's thinking is billed inside it, as Gemini's is.
+JUDGE_MAX_OUTPUT_TOKENS = 8000
 
 # ── The critic persona ─────────────────────────────────────────────────────────────
 # A named human with taste and a reason to be hard to please. A persona outperforms "you are a
@@ -296,15 +316,32 @@ def script_to_text(script: Any) -> str:
     return "\n\n".join(x for x in out if x).strip()
 
 
+#: Where the hero-user persona files live; the one directory every persona reader here loads from.
+PERSONA_DIR = Path(__file__).resolve().parent.parent / "hero_users" / "personas"
+
+# Every key a persona file may declare, by what consumes it. A key in none of the three is one nothing reads, and
+# `tests/test_a_hero_persona_can_actually_judge.py` reds on it: a field is rendered, read by named code, or kept here
+# with its reason, never carried silently.
+#: Interpolated into the critic block by :func:`load_persona`.
+_RENDERED_KEYS = ("name", "archetype", "background", "goal", "home_domain", "quality_bar", "error_class",
+                  "rejection_triggers", "verdict_question", "register")
+#: Read, not rendered, by the named code.
+_READ_BY = {
+    "harshness": "story_judge.is_typical_persona",
+    "surface": "acceptance_gate._surface_note",
+}
+#: Kept although nothing renders or reads it, each with why. Empty: every key a persona declares is used.
+_DELIBERATELY_UNRENDERED: Dict[str, str] = {}
+
+
 def _persona_spec(name: str) -> Dict[str, Any]:
     """The parsed `hero_users/personas/<name>.yaml`, or a raise that names the file or the valid names."""
     import yaml  # local: the default path must not require PyYAML
 
-    d = Path(__file__).resolve().parent.parent / "hero_users" / "personas"
-    f = d / f"{name}.yaml"
+    f = PERSONA_DIR / f"{name}.yaml"
     if not f.exists():
-        avail = sorted(p.stem for p in d.glob("*.yaml"))
-        raise FileNotFoundError(f"no persona {name!r} in {d} — available: {avail}")
+        avail = sorted(p.stem for p in PERSONA_DIR.glob("*.yaml"))
+        raise FileNotFoundError(f"no persona {name!r} in {PERSONA_DIR} — available: {avail}")
     p = yaml.safe_load(f.read_text()) or {}
     # A persona that parses to a list or a bare scalar used to escape the contract two lines up
     # with `AttributeError: 'list' object has no attribute 'get'`, which never names the file —
@@ -387,10 +424,24 @@ def critic_block(persona: Optional[str]) -> str:
     return load_persona(persona)
 
 
+def _axis_lines(family: str) -> List[str]:
+    """The axes the judge scores a piece of this family on, one line each, as the prompt lists them."""
+    return [f"  - {k}: {d}" for k, d in RUBRICS[family] + _UNIVERSAL]
+
+
+def render_brief(persona: Optional[str] = None) -> str:
+    """What the judge is told apart from the piece itself: its critic, the scoring anchors and every family's axes.
+
+    ``classify`` picks the family from the transcript with a model call, so a brief rendered without one lists the
+    axes of all three families."""
+    rubrics = [f"AXES WHEN THE PIECE IS {family.upper()}:\n" + "\n".join(_axis_lines(family)) for family in RUBRICS]
+    return "\n\n".join([critic_block(persona), SCORING_ANCHORS.rstrip("\n"), *rubrics])
+
+
 def build_prompt(topic: str, family: str, duration_s: Any, transcript: str,
                  promise: str = "story", persona: Optional[str] = None) -> str:
     rubric = RUBRICS[family]
-    lines = [f"  - {k}: {d}" for k, d in rubric + _UNIVERSAL]
+    lines = _axis_lines(family)
     keys = [k for k, _ in rubric + _UNIVERSAL]
     # `persona` None -> the hardcoded Ruth Keller, byte-identical to before this parameter existed.
     critic = critic_block(persona)
@@ -433,69 +484,95 @@ Return STRICT JSON, no markdown fence, exactly this shape:
 
 
 def call_judge(prompt: str, model: str) -> Optional[Dict[str, Any]]:
-    import httpx
-
-    tok = subprocess.run(
-        ["gcloud", "auth", "print-access-token"], capture_output=True, text=True
-    ).stdout.strip()
-    url = (
-        f"https://{LOCATION}-aiplatform.googleapis.com/v1/projects/{PROJECT}"
-        f"/locations/{LOCATION}/publishers/google/models/{model}:generateContent"
-    )
-    body = {
-        "contents": [{"role": "user", "parts": [{"text": prompt}]}],
-        # temperature 0 — a critic that returns a different verdict each run is not a measurement.
-        "generationConfig": {"maxOutputTokens": 8000, "temperature": 0},
-    }
-    r = httpx.post(
-        url, headers={"Authorization": f"Bearer {tok}", "Content-Type": "application/json"},
-        json=body, timeout=240,
-    )
-    if r.status_code != 200:
-        print(f"  judge HTTP {r.status_code}: {r.text[:200]}", file=sys.stderr)
-        return None
+    """The judge's parsed JSON reply to ``prompt``, or None (with the reason on stderr). A Gemini model is asked on
+    Vertex AI, an OpenAI model through the OpenAI door, each with the same output cap."""
+    family = model_family(model)
     try:
-        txt = r.json()["candidates"][0]["content"]["parts"][0]["text"]
-    except (KeyError, IndexError, TypeError):
-        print(f"  judge returned no text: {str(r.json())[:200]}", file=sys.stderr)
+        if family == "google":
+            reply = vertex_gemini_reply(prompt, model, max_output_tokens=JUDGE_MAX_OUTPUT_TOKENS)
+        elif family == "openai":
+            reply = openai_chat_reply([{"role": "user", "content": prompt}], model,
+                                      max_completion_tokens=JUDGE_MAX_OUTPUT_TOKENS, json_reply=True)
+        else:
+            raise ModelCallError(f"story_judge has no door for {model} (family {family}): use one of {JUDGE_MODELS}")
+    except ModelCallError as exc:
+        print(f"  judge {exc}", file=sys.stderr)
         return None
-    txt = txt.strip()
-    if txt.startswith("```"):
-        txt = re.sub(r"^```[a-z]*\n?|```$", "", txt, flags=re.M).strip()
-    try:
-        return json.loads(txt)
-    except json.JSONDecodeError:
-        m = re.search(r"\{.*\}", txt, re.S)
-        if m:
-            try:
-                return json.loads(m.group(0))
-            except json.JSONDecodeError:
-                pass
-        print(f"  judge returned non-JSON: {txt[:200]}", file=sys.stderr)
-        return None
+    parsed = parse_json_reply(reply.text)
+    if parsed is None:
+        print(f"  judge returned non-JSON: {reply.text.strip()[:200]}", file=sys.stderr)
+    return parsed
 
 
-def judge_job(db: Any, job_id: str, model: str,
-              persona: Optional[str] = None) -> Optional[Dict[str, Any]]:
-    critic_block(persona)  # a typo or a typical user raises here, before the Firestore read and the paid classify()
+class SameFamilyJudge(ValueError):
+    """The judge model's family wrote the script it was asked to judge, or the job names no writer to compare with."""
+
+
+def same_family_refusal(judge_model: str, doc: Mapping[str, Any]) -> str:
+    """Why ``judge_model`` must not judge this job's script, or "" when its family differs from every writer's."""
+    judge = model_family(judge_model)
+    writers = script_writers(doc)
+    unknown = [w for w in writers if w.family is None]
+    if not writers or unknown:
+        named = f"{unknown[0].model_id} at {unknown[0].field}, of no known family" if unknown else (
+            "stages.script.model_served and stages.script.model_chosen are both absent")
+        return (f"the job names no script writer whose family can be compared ({named}), so nothing shows that the "
+                f"{judge} judge {judge_model} is independent of it; refusing rather than guessing")
+    same = next((w for w in writers if w.family == judge), None)
+    if same is None:
+        return ""
+    return (f"the judge model {judge_model} is a {judge} model, and a {judge} model wrote this script "
+            f"({same.model_id} at {same.field}): a judge never grades its own family's writing")
+
+
+def judge_for(doc: Mapping[str, Any], model: Optional[str]) -> Tuple[Optional[str], str]:
+    """(the model that judges this job's script, "") or (None, why none may): ``model`` when one is asked for, else
+    the first of :data:`JUDGE_MODELS` whose family wrote none of the script."""
+    if model:
+        refusal = same_family_refusal(model, doc)
+        return (None, f"{refusal}; pass a --model of another family, or none") if refusal else (model, "")
+    refusals = []
+    for candidate in JUDGE_MODELS:
+        refusal = same_family_refusal(candidate, doc)
+        if not refusal:
+            return candidate, ""
+        refusals.append(refusal)
+    return None, "no judge story_judge can call is independent of this script: " + " | ".join(refusals)
+
+
+def _job_doc(db: Any, job_id: str) -> Optional[Dict[str, Any]]:
+    """The job's ``podcast_jobs`` doc, or None (said on stderr) when there is none."""
     doc = db.collection("podcast_jobs").document(job_id).get()
     if not doc.exists:
         print(f"{job_id}: not found", file=sys.stderr)
         return None
-    d = doc.to_dict() or {}
+    return doc.to_dict() or {}
+
+
+def judge_job(db: Any, job_id: str, model: Optional[str],
+              persona: Optional[str] = None) -> Optional[Dict[str, Any]]:
+    """The judge's verdict on the job's script. ``model`` None lets :func:`judge_for` pick a judge of another family
+    than the writer's; a job no judge may grade raises :class:`SameFamilyJudge` before any model call."""
+    critic_block(persona)  # a typo or a typical user raises here, before the Firestore read and the paid classify()
+    d = _job_doc(db, job_id)
+    if d is None:
+        return None
     topic = str(d.get("topic") or "")
-    ep = d.get("episode_profile") or {}
     script = (d.get("outputs") or {}).get("script")
     transcript = script_to_text(script)
     if not transcript:
         print(f"{job_id}: no script text", file=sys.stderr)
         return None
-    family, promise = classify(transcript, topic, model)
+    judge, refusal = judge_for(d, model)
+    if judge is None:  # before the paid classify(): a refused job costs nothing
+        raise SameFamilyJudge(f"{job_id[:8]}: {refusal}")
+    family, promise = classify(transcript, topic, judge)
     dur = (script or {}).get("metadata", {}).get("total_duration_seconds") if isinstance(script, dict) else None
-    res = call_judge(build_prompt(topic, family, dur, transcript, promise, persona), model)
+    res = call_judge(build_prompt(topic, family, dur, transcript, promise, persona), judge)
     if res is None:
         return None
     res["_job_id"] = job_id
+    res["_judge_model"] = judge
     res["_topic"] = topic
     res["_family"] = family
     res["_promise"] = promise
@@ -507,7 +584,7 @@ def print_report(r: Dict[str, Any]) -> None:
     print(f"\n{'='*78}")
     print(f"JOB {r['_job_id'][:8]}  |  {r['_topic'][:56]}")
     print(f"is={r['_family']}  title-promised={r.get('_promise')}  words={r['_words']}  OVERALL={r.get('overall')}/10  "
-          f"publish={r.get('would_you_publish')}")
+          f"publish={r.get('would_you_publish')}  judge={r.get('_judge_model')}")
     print("-" * 78)
     for k, v in (r.get("scores") or {}).items():
         if isinstance(v, dict):
@@ -523,10 +600,12 @@ def print_report(r: Dict[str, Any]) -> None:
     print(f"\n  VERDICT: {r.get('verdict')}")
 
 
-def main() -> int:
+def main(argv: Optional[Sequence[str]] = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("job_ids", nargs="*")
-    ap.add_argument("--model", default=DEFAULT_JUDGE_MODEL)
+    ap.add_argument("--model", default=None,
+                    help=f"the judge model; by default the first of {', '.join(JUDGE_MODELS)} whose family wrote none "
+                         "of the job's script")
     ap.add_argument(
         "--persona", default="",
         help=(
@@ -544,12 +623,21 @@ def main() -> int:
                          "including them makes any fleet mean meaningless")
     ap.add_argument("--selftest", action="store_true",
                     help="validate the content-form classifier against hand-labelled real jobs")
-    args = ap.parse_args()
+    ap.add_argument("--dry-run", action="store_true",
+                    help="print the brief the judge runs under (its critic, the scoring anchors, every family's axes) "
+                         "and, for each job given, whether the model-family rule refuses it; makes no model call ($0)")
+    args = ap.parse_args(argv)
+    if args.dry_run and args.selftest:
+        ap.error("--selftest runs the classifier, a model call; --dry-run makes none")
     if args.persona:
         try:
             critic_block(args.persona)
         except (FileNotFoundError, ValueError) as e:
             ap.error(str(e))
+    if args.dry_run:
+        print(render_brief(args.persona or None))
+        if not (args.job_ids or args.all_recent):
+            return 0
 
     from google.cloud import firestore
 
@@ -572,7 +660,7 @@ def main() -> int:
                 print(f"  SKIP {jid} (outside window)")
                 continue
             sc = (doc.to_dict().get("outputs") or {}).get("script")
-            got = detect_form(script_to_text(sc), sc, args.model)
+            got = detect_form(script_to_text(sc), sc, args.model or DEFAULT_JUDGE_MODEL)
             ok += got == expect
             bad += got != expect
             print(f"  {'OK ' if got == expect else 'BAD'} {jid} expect={expect:20s} got={got}")
@@ -598,9 +686,26 @@ def main() -> int:
     if not ids:
         ap.error("give at least one job_id or --all-recent N")
 
+    refused: List[str] = []
+    if args.dry_run:
+        for jid in ids:  # the same checks, in the same order, judge_job makes before its first model call
+            d = _job_doc(db, jid)
+            scripted = d is not None and bool(script_to_text((d.get("outputs") or {}).get("script")))
+            judge, refusal = judge_for(d, args.model) if scripted else (None, "")
+            if refusal:
+                refused.append(jid)
+            print(f"{jid[:8]}: " + ("not found" if d is None else "no script text" if not scripted else
+                                    f"REFUSED: {refusal}" if refusal else f"{judge} may judge it"))
+        return 2 if refused else 0
+
     results: List[Dict[str, Any]] = []
     for jid in ids:
-        r = judge_job(db, jid, args.model, args.persona or None)
+        try:
+            r = judge_job(db, jid, args.model, args.persona or None)
+        except SameFamilyJudge as e:
+            refused.append(jid)
+            print(f"REFUSED {e}", file=sys.stderr)
+            continue
         if r:
             results.append(r)
             print_report(r)
@@ -614,6 +719,10 @@ def main() -> int:
         with open(args.json_out, "w") as f:
             json.dump(results, f, indent=2)
         print(f"wrote {args.json_out}")
+    if refused:
+        print(f"REFUSED {len(refused)} of {len(ids)} job(s) under the model-family rule; none was sent to a model",
+              file=sys.stderr)
+        return 2
     return 0
 
 

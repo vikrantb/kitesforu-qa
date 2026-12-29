@@ -571,8 +571,11 @@ def test_the_class_llm_bound_is_the_codes_own(tmp_path):
     course-workers' request seam sends for the budget the call site asks, at course-workers' own rates for that model:
     its call sites as written, and its provider chain, request seam and pricing run as its own code."""
     rates = verification_flows.CLASS_CALL_RATES
-    for path, purpose in (("src/workers/stages/class_syllabus/worker.py", "planning"),
-                          ("src/workers/stages/class_orchestrator/quiz_generator.py", "quiz")):
+    for path, purpose, budget, sent_caps in (
+            ("src/workers/stages/class_syllabus/worker.py", "planning",
+             verification_flows.SYLLABUS_MAX_TOKENS, verification_flows.SYLLABUS_SENT_CAPS),
+            ("src/workers/stages/class_orchestrator/quiz_generator.py", "quiz",
+             verification_flows.QUIZ_MAX_TOKENS, verification_flows.QUIZ_SENT_CAPS)):
         source = _origin_main_file(COURSE_WORKERS_REPO, path)
         defaults = re.findall(r'^DEFAULT_LLM_MODEL = "([^"]+)"$', source, flags=re.M)
         assert defaults == [rates.model], (path, defaults)
@@ -580,9 +583,9 @@ def test_the_class_llm_bound_is_the_codes_own(tmp_path):
         assert "default_model=self.llm_model," in source, path
         assert f"purpose=tier_models.chain_purpose(tier_models.PURPOSE_{purpose.upper()})," in source, path
         caps = _sent_max_tokens(source)
-        assert caps and set(caps) == {verification_flows.CLASS_CALL_MAX_TOKENS}, (path, caps)
+        assert caps and set(caps) == {budget}, (path, caps)
         got = _calls_as_sent(tmp_path / purpose, defaults[0], [[purpose, caps[0]]])
-        _assert_each_request_is(got, f"{purpose} {caps[0]}", rates.model, verification_flows.CLASS_CALL_SENT_CAPS)
+        _assert_each_request_is(got, f"{purpose} {caps[0]}", rates.model, sent_caps)
         assert tuple(got["rates"]) == (rates.usd_in_per_million, rates.usd_out_per_million), got["rates"]
 
 
@@ -626,16 +629,16 @@ def test_a_class_is_priced_as_its_lessons_and_its_llm_calls_and_names_the_cover(
     # Low: the backup's gpt-4o medians ($0.00937 a syllabus call, $0.01260 a quiz call) at the least their tokens
     # cost on luna, 0.08x (luna's $0.20 input over gpt-4o's $2.50; its $1.20 output over gpt-4o's $10.00 is 0.12x):
     # 0.08 x (0.00937 + 4 x 0.01260) = 0.08 x 0.05977 = $0.0047816.
-    # High: each call's two requests, 8000 then (the retry after an empty answer) 16000 output tokens, each carrying
-    # the backup's maximum input (939 syllabus, 1552 quiz tokens): a syllabus call (2 x 939 x 0.20 + 24000 x 1.20)/1e6
-    # = $0.0291756, a quiz call (2 x 1552 x 0.20 + 24000 x 1.20)/1e6 = $0.0294208, so 0.0291756 + 4 x 0.0294208 =
-    # $0.1468588. gpt-4o's figures were $0.05977 and $0.2178675.
+    # High: each call's two requests (the second is the retry after an empty answer), each carrying the backup's
+    # maximum input (939 syllabus, 1552 quiz tokens): a syllabus call, 24000 then 48000 output tokens,
+    # (2 x 939 x 0.20 + 72000 x 1.20)/1e6 = $0.0867756; a quiz call, 8000 then 16000,
+    # (2 x 1552 x 0.20 + 24000 x 1.20)/1e6 = $0.0294208; so 0.0867756 + 4 x 0.0294208 = $0.2044588.
     llm_lo = 0.08 * (0.00937 + 4 * 0.01260)
-    llm_hi = (2 * 939 * 0.20 + 24000 * 1.20) / 1e6 + 4 * (2 * 1552 * 0.20 + 24000 * 1.20) / 1e6
-    assert (llm_lo, llm_hi) == pytest.approx((0.0047816, 0.1468588))
+    llm_hi = (2 * 939 * 0.20 + 72000 * 1.20) / 1e6 + 4 * (2 * 1552 * 0.20 + 24000 * 1.20) / 1e6
+    assert (llm_lo, llm_hi) == pytest.approx((0.0047816, 0.2044588))
     assert verification_flows.class_llm_usd(4) == pytest.approx((llm_lo, llm_hi))
     assert any(d.startswith("the syllabus and quiz calls: gpt-5.6-luna, ") and "(0.08x their price" in d
-               and "(8000, then 16000 on the one retry" in d for d in est.detail), est.detail
+               and "(the syllabus 24000, then 48000 on the one retry" in d for d in est.detail), est.detail
     assert any(d.startswith("not priced: a failover attempt") for d in est.detail), est.detail
     span = verification_job._span
     assert est.low is None and est.high is None and est.text.startswith("unknown = "), est.text
@@ -806,7 +809,7 @@ def test_an_id_that_is_not_one_path_segment_is_refused(flow, target_id):
 #: guard, pinned above).
 VALUE_FLAGS = {
     "podcast": ((), ("--topic", "--duration", "--tier", "--style", "--language", "--format", "--content-rating",
-                     "--end-cta", "--motion-clips", "--paid-stills", "--source-writeup", "--on-behalf-of",
+                     "--say", "--end-cta", "--motion-clips", "--paid-stills", "--source-writeup", "--on-behalf-of",
                      "--on-behalf-of-email")),
     "course": (("--course", *OWNER), ("--topic", "--duration", "--tier", "--style", "--language", "--on-behalf-of",
                                       "--on-behalf-of-email")),

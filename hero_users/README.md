@@ -9,9 +9,11 @@ finds no fault**. This is the QA-repo home for the personas + rubric; the standi
 Full design: `kitesforu-docs/proposals/hero-user-verification-system-2026-07-15/`.
 
 ## Layers
-1. **Personas** (`personas/*.yaml`) — 7 expert heroes (`harshness: high`) and 4 typical users (`harshness: typical`),
-   each = home_domain × error_class × verdict_question, with anti-sycophancy knobs + a `known_bad_fixture` it MUST
-   reject (rubber-stamp calibration).
+1. **Personas** (`personas/*.yaml`) — 8 expert heroes (`harshness: high`) and 5 typical users (`harshness: typical`),
+   each = home_domain × error_class × verdict_question. Every key is rendered into the critic's brief
+   (`story_judge.load_persona`) or read by named code; the persona test fails on a key nothing reads. The brief's
+   closing lines hold the anti-sycophancy behaviour for all of them (sees only the artifact, holds under pushback),
+   and `story_judge` refuses a judge model of the family that wrote the script. Known-bad cases: `calibration/`.
 2. **Rubric** (`RUBRIC.md`) — layered: L0 deterministic $0 gates (reuse acceptance_gate) → L1 hard content
    gates (relevance/factual/chart/no-garbled — GATES, not out-votable weights) → L2 8-axis scorecard →
    per-persona verdicts.
@@ -25,7 +27,7 @@ On ANY user-facing change, the relevant hero(es) auto-verify as an extra assuran
 
 | Surface / artifact              | Primary persona | Also route |
 |---|---|---|
-| Social short (9:16)             | **Sofia** (creator) | Maya (finishability), Marcus (if technical claims/numbers), Aarav (narration) |
+| Social short (9:16)             | **Sofia** (creator), **Ines** (how the idea is built) | Maya (finishability), Marcus (if technical claims/numbers), Aarav (narration) |
 | Interview-prep (topic/resume)   | **Priya** (job seeker) | Marcus (technical correctness) |
 | Course / Class / corporate      | **Elena** (L&D) | Marcus (technical), Aarav (audio) |
 | Car-Mode / podcast / any audio  | **Aarav** (ESL/audio) | — |
@@ -35,7 +37,7 @@ On ANY user-facing change, the relevant hero(es) auto-verify as an extra assuran
 | ANY narrated artifact           | add **Aarav**  | — (audio-only + end-decay + voice/gender) |
 
 ## TYPICAL USERS — ordinary people beside the expert critics
-The seven heroes above are demanding experts. Typical users (`harshness: typical`) are ordinary people with a real
+The eight heroes above are demanding experts. Typical users (`harshness: typical`) are ordinary people with a real
 reason to use the product, judging "did this do what I expected, was it interesting, would I finish it, would I share
 it" (founder 2026-11-24). The workflow adds them with `typical: true`; they watch or listen once as themselves and name
 the second they would stop. The persona runners read `harshness`: `acceptance_gate.py --persona` gives a typical user
@@ -46,7 +48,7 @@ audio-only job the workflow keeps them and drops the experts who judge frames.
 
 | Surface | Typical user |
 |---|---|
-| `social-short` (9:16) | **Rosa** (bakery owner posting for her shop; watches) |
+| `social-short` (9:16) | **Tess** (scrolling a feed, asked for nothing; watches), **Rosa** (bakery owner posting for her shop; watches) |
 | `audio` (podcast, an audio episode played in Car-Mode) | **Dev** (commuter learning by ear) |
 | `episode` | **Dev**, **Walter** (curious history retiree); both listen |
 | `story` (a Bedtime episode; experts Nadia and Aarav) | **Grace** (parent at bedtime; listens) |
