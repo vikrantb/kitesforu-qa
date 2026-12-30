@@ -217,6 +217,7 @@ def test_the_run_records_the_questions_the_card_the_answers_and_every_wait(tmp_p
     assert set(on_disk["waits_s"]) == WAIT_KEYS and set(on_disk["card"]) == CARD_KEYS
     assert on_disk["outcome"] == "created" and on_disk["job_id"] == "job_test_1"
     assert on_disk["owner"] == {"id": "test_synthetic_free", "trial": FREE_TRIAL}
+    assert on_disk["asked"]["notes_chars"] == 0 and on_disk["asked"]["music_off"] is False
     # The questions, as asked, with the option the person keeps by not tapping.
     (q,) = on_disk["questions"]
     assert set(q) == QUESTION_KEYS and q["text"] == "Who will watch it?" and q["kept"] == "Curious adults"

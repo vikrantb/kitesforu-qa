@@ -12,7 +12,7 @@ figure is given. `story_judge.py --persona ines-video-maker`, run only when aske
 than the default, about $0.0001 to $0.0003 a job. No product job calls a persona, so what a user's job costs does not
 change. Pricing-page implication: none.
 
-## 2026-12-26 — the verification job can make a piece through the Canvas intake (`--through-intake`: ~$0.18-5.10 a run at the default 30 s and medium, a ceiling; ACK-gated; $0 change on every other run)
+## 2026-12-26 — the verification job can make a piece through the Canvas intake (`--through-intake`: ~$0.18-5.10 a run at the default 30 s and medium, an estimate; ACK-gated; $0 change on every other run)
 
 **Files:** `scripts/create_verification_job.sh`, `scripts/verification_intake.py` (new), `src/kitesforu_qa/event_stream.py`
 (new), `src/kitesforu_qa/execute_reply.py` (new), `scripts/{canary_loop,verification_flows}.py`, `tests/test_verification_intake.py` (new),
@@ -26,8 +26,8 @@ as the costlier of an episode and a short, each with the paid stills, relimage b
 grant it (`verification_job.producer_grant`, the largest over every subscription): ~$0.15-2.54 as an episode,
 ~$0.15-2.42 as a short plus the born-short stills it does not bound, and up to ~$5.04 when the brief is an invented
 story on a paid account, whose pictures the api turns on. A run that needs no ACK (`--tier low`) leaves those pictures
-out of its price and stops before Create on such a brief. The piece's high end is a dollar ceiling; a free owner's grant is
-smaller. The run refuses Create on a brief longer than the length priced. Untouched, it runs at medium, so every default
+out of its price and stops before Create on such a brief. The high end is an estimate of the most a run costs, not a bound; a free owner's
+grant is smaller. The run refuses Create on a brief longer than the length priced. Untouched, it runs at medium, so every default
 run needs the founder ACK, as a plain `--tier medium` run does. The same change prices a class's outline call at the
 12,000 answer tokens it asks for, not 4,000: the `--class` high end rises by ~$0.058.
 **Pricing-page implication:** none: it is a test path; the price a user sees is not changed.

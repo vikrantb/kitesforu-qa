@@ -15,8 +15,8 @@ auth and the wait. Three commands:
 THE PATH (kitesforu-frontend origin/main 9a30b99c, kitesforu-api origin/main 8da992ad)
 ----------------------------------------------------------------------------------------
 * The Canvas (``feature_creation_canvas_v1``, on) reads the idea with ``POST /v1/create/understand``
-  (``UnderstandRequest``: ``idea``, and ``detail`` / ``product`` when the person gave them; the run sends the idea
-  alone). The reply is an event stream: ``progress`` as each discovery pass returns, ``brief`` with the session, the
+  (``UnderstandRequest``: ``idea``, and ``detail`` / ``product`` when the person gave them; the run sends the idea,
+  and the pasted notes when there are any). The reply is an event stream: ``progress`` as each discovery pass returns, ``brief`` with the session, the
   product, the title, the brief and the settings controls with their prices, then ``material``, or an ``error``.
 * The questions sit on the brief, each with a recommended option. A person who keeps every recommendation goes
   straight to Create with no ``POST /v1/create/understand/answer`` (frontend ``briefAnswer.ts``: the fold is called
@@ -269,7 +269,8 @@ def new_record(*, plan_doc: Dict[str, Any], owner: str, api_base: str) -> Dict[s
         "record": "intake/1",
         "api_base": api_base,
         "owner": {"id": owner or "(the API key's own identity)", "trial": None},
-        "asked": {"idea": sent["understand"]["idea"], "longest_minutes": plan_doc["longest_minutes"],
+        "asked": {"idea": sent["understand"]["idea"], "notes_chars": len(sent["understand"].get("detail") or ""),
+                  "music_off": sent["execute"].get("music") is False, "longest_minutes": plan_doc["longest_minutes"],
                   "tier_sent": sent["execute"].get("quality_tier"), "tier_priced": plan_doc["tier_priced"],
                   "language_sent": sent["execute"].get("language")},
         "begin_at_utc": None,
