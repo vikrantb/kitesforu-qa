@@ -17,9 +17,11 @@ import ast
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -89,10 +91,11 @@ class FakeApi:
     ``(method, path, headers, json body)``. ``execute`` is ``(http, body)`` or ``"drop"`` (close with no reply)."""
 
     def __init__(self, *, trial: Optional[Dict[str, Any]] = None, events: Optional[List[Dict[str, Any]]] = None,
-                 understand_http: int = 200, execute: Any = (200, None)):
+                 understand_http: int = 200, execute: Any = (200, None), understand_takes_s: float = 0.0):
         self.trial = FREE_TRIAL if trial is None else trial
         self.events = standard_events() if events is None else events
         self.understand_http = understand_http
+        self.understand_takes_s = understand_takes_s
         self.execute = execute if execute != (200, None) else (
             200, {"content_id": "job_test_1", "content_type": "podcast", "redirect_url": "/watch/job_test_1"})
         self.requests: List[Tuple[str, str, Dict[str, str], Any]] = []
@@ -129,6 +132,7 @@ class FakeApi:
             def do_POST(self):  # noqa: N802
                 self._record()
                 if self.path == vi.UNDERSTAND_PATH:
+                    time.sleep(api.understand_takes_s)
                     if api.understand_http != 200:
                         self._json(api.understand_http, {"detail": "refused"})
                         return
@@ -540,6 +544,28 @@ def test_the_intake_run_creates_through_the_script_and_the_wait_finishes_its_rec
     for name in ("X-On-Behalf-Of", "X-On-Behalf-Of-Email", "Content-Type", "Accept"):
         assert sent.get(name) == printed[name], name
     assert sent["Authorization"] == "Bearer dummy-test-key"
+
+
+def test_a_script_told_to_stop_during_the_understanding_never_presses_create(harness, workers_src, tmp_path):
+    harness.fresh_ack()
+    with FakeApi(understand_takes_s=2.0) as api:
+        proc = subprocess.Popen(
+            ["/bin/bash", str(harness.script), *INTAKE, *FREE_OWNER, "--intake-record", str(tmp_path / "r.json")],
+            env=harness.env({"WORKERS_SRC": workers_src, "API_BASE": api.url, **NO_PROXY_ENV}),
+            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+        try:
+            deadline = time.time() + 60
+            while f"POST {vi.UNDERSTAND_PATH}" not in api.paths() and time.time() < deadline:
+                time.sleep(0.05)
+            assert f"POST {vi.UNDERSTAND_PATH}" in api.paths(), "the understanding never began"
+            proc.send_signal(signal.SIGTERM)
+            _out, err = proc.communicate(timeout=20)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+        time.sleep(3.0)   # past the understanding's reply: a runner left alive would press Create by now
+        assert f"POST {vi.EXECUTE_PATH}" not in api.paths(), "the piece was bought after the script was stopped"
+    assert proc.returncode == 8 and "Stopped (SIGTERM)" in err
 
 
 def test_a_shorts_wait_does_not_end_when_only_its_audio_is_done(harness, workers_src, tmp_path):

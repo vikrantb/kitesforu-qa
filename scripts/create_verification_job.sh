@@ -72,7 +72,8 @@
 # character plates) is priced by the kitesforu-workers functions that select and price it, at origin/main
 # (KFU_WORKERS_REPO, or WORKERS_SRC=<tree>/src), imported under the workers venv's python
 # (KFU_WORKERS_PYTHON, default <KFU_WORKERS_REPO>/.venv/bin/python).
-# After a T4 POST the script reads back what the api STORED and fails if it is less than asked.
+# After a T4 POST the script reads back what the api STORED and fails if it is less than asked. An intake run is not read
+# back: it can be priced only at low or medium, and the api lowers only what is above medium.
 # Exit codes, in three classes, so a retry can never buy a job twice:
 #   NOTHING WAS CREATED: 1 usage, pricing or auth refusal, or the api REJECTED the request (HTTP 4xx)
 #                        · 2 bad --on-behalf-of · 3 the founder ACK is needed
@@ -123,6 +124,7 @@ NOUN="job"            # what the POST creates: a podcast "job", a "course", a "c
 EXPLAINED="false"
 SIGNALLED=""
 SLEEP_PID=""
+RUNNER_PID=""
 # A --through-intake run that waits: once its wait has begun, every way the script ends writes into the intake record
 # how the wait ended and how long it was from Begin (verification_intake.py record-finish), here in the one trap.
 INTAKE_RECORD=""
@@ -134,6 +136,7 @@ on_exit() {
   local rc=$?
   # `|| true`: a failing cleanup must not end the trap (errexit applies inside it) before the `exit 8` below.
   [[ -n "$SLEEP_PID" ]] && { kill "$SLEEP_PID" 2>/dev/null || true; }
+  [[ -n "$RUNNER_PID" ]] && { kill "$RUNNER_PID" 2>/dev/null || true; }
   [[ -n "$WORKERS_TREE" ]] && { rm -rf "$WORKERS_TREE" || true; }
   [[ -n "$INTAKE_WAIT_BEGAN" ]] && { python3 "$HERE/verification_intake.py" record-finish "--record=$INTAKE_RECORD" \
     "--exit-code=$rc" "--last-status=${LAST_STATUS:-}" "--video-expected=${VIDEO_EXPECTED:-no}" >/dev/null 2>&1 || true; }
@@ -696,22 +699,24 @@ if [[ "$DRY_RUN" == "true" ]]; then
 fi
 
 # THE INTAKE RUN, in place of the POST: verification_intake.py run sends the trial read, the understanding and Create,
-# writes the record, and exits 0 (a job, named on its one JSON line), 10 (no job: it stopped before Create, or the api
+# writes the record, and exits 0 (a job, named in the record), 10 (no job: it stopped before Create, or the api
 # refused Create) or 18 (Create went out and no job came back: a job MAY exist). Any other code is a runner that stopped
 # without saying, and is treated as 18. The key reaches it in its environment, never in its arguments.
 INTAKE_PRODUCT=""
+record_value() { python3 -c "import json,sys; d=json.load(open(sys.argv[1])); print($1)" "$INTAKE_RECORD" 2>/dev/null; }
 run_the_intake() {
-  local _out _irc=0
+  local _irc=0
   POST_STATE="sent"
-  _out=$(TEST_API_KEY="$TEST_API_KEY" python3 "$HERE/verification_intake.py" run "--api-base=$API_BASE" \
+  # In the background, under `wait`: a script told to stop stops the runner too (on_exit), before it presses Create.
+  TEST_API_KEY="$TEST_API_KEY" python3 "$HERE/verification_intake.py" run "--api-base=$API_BASE" \
     "--plan=$PLAN" "--record=$INTAKE_RECORD" "--on-behalf-of=$ON_BEHALF_OF" \
-    "--on-behalf-of-email=$ON_BEHALF_OF_EMAIL") || _irc=$?
+    "--on-behalf-of-email=$ON_BEHALF_OF_EMAIL" >/dev/null & RUNNER_PID=$!
+  wait "$RUNNER_PID" || _irc=$?
+  RUNNER_PID=""
   echo "  the intake record: $INTAKE_RECORD" >&2
   case "$_irc" in
-    0)  JOB_ID=$(printf '%s' "$_out" | python3 -c 'import json,sys; print(json.load(sys.stdin)["job_id"])' 2>/dev/null) \
-          || JOB_ID=""
-        INTAKE_PRODUCT=$(printf '%s' "$_out" | python3 -c 'import json,sys; print(json.load(sys.stdin)["product"])' \
-          2>/dev/null) || INTAKE_PRODUCT=""
+    0)  JOB_ID=$(record_value 'd["job_id"]') || JOB_ID=""
+        INTAKE_PRODUCT=$(record_value 'd["card"]["product"]') || INTAKE_PRODUCT=""
         if [[ -z "$JOB_ID" ]]; then
           echo "The intake run said it created a job and named none: a job MAY exist. Read the record and the owner's" >&2
           echo "library before re-running." >&2
