@@ -765,7 +765,7 @@ def test_every_flow_needs_the_ack_and_says_why(harness, flow_src, flow, reason):
 
 @pytest.mark.parametrize("flow,flag", [
     ("class", ("--tier", "low")), ("class", ("--wait",)), ("class", ("--visuals",)), ("class", ("--format", "drama")),
-    ("writeup", ("--duration", "1.0")), ("writeup", ("--style", "Interview")), ("writeup", ("--language", "fr-FR")),
+    ("writeup", ("--duration", "1.0")), ("writeup", ("--style", "Interview")),
     ("writeup", ("--tier", "low")), ("video-export", ("--topic", "t")), ("video-export", ("--duration", "1.0")),
     ("video-export", ("--wait",)), ("scorm-export", ("--topic", "t")), ("scorm-export", ("--style", "Interview")),
 ])
@@ -828,7 +828,7 @@ VALUE_FLAGS = {
                                       "--on-behalf-of-email")),
     "class": (FLOWS["class"]["args"], ("--topic", "--duration", "--style", "--language", "--on-behalf-of",
                                        "--on-behalf-of-email")),
-    "writeup": (FLOWS["writeup"]["args"], ("--topic", "--writeup-format", "--writeup-instructions", "--on-behalf-of",
+    "writeup": (FLOWS["writeup"]["args"], ("--topic", "--language", "--writeup-format", "--writeup-instructions", "--on-behalf-of",
                                            "--on-behalf-of-email")),
     "video-export": (FLOWS["video-export"]["args"], ("--on-behalf-of", "--on-behalf-of-email")),
     "scorm-export": (FLOWS["scorm-export"]["args"], ("--on-behalf-of", "--on-behalf-of-email")),
@@ -881,6 +881,7 @@ FLAG_IN_BODY = {
               "--style": ("Interview", "style", "Interview"),
               "--language": ("fr-FR", "language", "fr-FR")},
     "writeup": {"--topic": ("binary search trees", "topic", "binary search trees"),
+                "--language": ("hi-IN", "language", "hi-IN"),
                 "--writeup-format": ("blog_post", "formats_requested", ["blog_post"]),
                 "--writeup-instructions": ("Write in Hindi.", "settings", {"custom_instructions": "Write in Hindi."})},
 }

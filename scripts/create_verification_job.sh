@@ -37,7 +37,7 @@
 #     calls from their measurements and the code's caps; the cover's calls are NOT priced, so it needs the ACK. Like
 #     --course, it refuses any owner but a user_… id: the orchestrator creates each lesson on the owner's behalf.
 #   ./create_verification_job.sh --writeup                    # the smallest WRITEUP (POST /v1/writeups, one format,
-#     linkedin_post), then POST /v1/writeups/<id>/generate. It takes --topic, --writeup-format, --writeup-instructions, the owner flags and --dry-run. It runs
+#     linkedin_post), then POST /v1/writeups/<id>/generate. It takes --topic, --language, --writeup-format, --writeup-instructions, the owner flags and --dry-run. It runs
 #     at medium, its research and generate calls are priced from the booked writeups, and the cover's calls are NOT,
 #     so it needs the ACK. --class refuses a --topic under 3 characters, and --writeup one under 3 once its spaces
 #     are stripped, as their first workers count them.
@@ -204,7 +204,7 @@ LANGUAGE="en-US"    # --language <bcp47>: the SPOKEN language. Was hardcoded to 
 FORMAT=""           # optional API format (drama|panel|...) — forces multi-speaker casting at T3 cost
 SHORT="false"       # --short: born-short vertical Social Short (short_video: true)
 WRITEUP_FORMAT=""   # --writeup-format <name>: a writeup in another format than the smallest (blog_post, study_notes…)
-WRITEUP_INSTRUCTIONS=""  # --writeup-instructions <text>: said to the writeup's writer. Its request has no language field: ask here
+WRITEUP_INSTRUCTIONS=""  # --writeup-instructions <text>: said to the writeup's writer
 SOURCE_WRITEUP=""   # --source-writeup <wrt_id>: simulate a writeup→podcast CONVERSION so the
                     # visuals path can ADOPT that writeup's already-authored grounded figures
                     # (C3-4). Needs a writeup that HAS figures — check
@@ -373,8 +373,8 @@ _takes=""
 case "$MODE" in
   class)        _takes="--class --topic --duration --style --language"
                 _carries="the topic, the lesson duration, the style, the language and the owner" ;;
-  writeup)      _takes="--writeup --topic --writeup-format --writeup-instructions"
-                _carries="the topic, the format and the instructions given, and the owner" ;;
+  writeup)      _takes="--writeup --topic --language --writeup-format --writeup-instructions"
+                _carries="the topic, the language, the format and the instructions given, and the owner" ;;
   video-export) _takes="--course-video-export"
                 _carries="the course id and the owner" ;;
   scorm-export) _takes="--scorm-export"
@@ -401,6 +401,9 @@ fi
 # the brief's, not a field: --duration is the longest the run prices and will Create, a free account's 0.5 by default.
 INTAKE_TIER=""
 INTAKE_LANGUAGE=""
+# A writeup with no language picked follows its topic, so --language is sent only when given there too.
+WRITEUP_LANGUAGE=""
+[[ "$MODE" == "writeup" && " ${GIVEN[*]-} " == *" --language "* ]] && WRITEUP_LANGUAGE="$LANGUAGE"
 if [[ "$MODE" == "intake" ]]; then
   [[ " ${GIVEN[*]} " == *" --duration "* ]] || DURATION="0.5"
   [[ " ${GIVEN[*]} " == *" --tier "* ]] && INTAKE_TIER="$TIER"
@@ -529,6 +532,7 @@ elif [[ -n "$FLOW" ]]; then
   PLAN=$("$PLAN_PY" "$HERE/verification_flows.py" plan "--flow=$FLOW" \
     "--topic=$TOPIC" "--duration=$DURATION" "--style=$STYLE" "--language=$LANGUAGE" "--target-id=$TARGET_ID" \
     "--writeup-format=$WRITEUP_FORMAT" "--writeup-instructions=$WRITEUP_INSTRUCTIONS" \
+    "--writeup-language=$WRITEUP_LANGUAGE" \
     "--workers-src=$WORKERS_SRC_FOR_PLAN" "--catalog-label=$CATALOG_LABEL") \
     || { echo "Refusing: the $MODE_FLAG request could not be built and priced (reason above). Nothing was sent." >&2; exit 1; }
 else
