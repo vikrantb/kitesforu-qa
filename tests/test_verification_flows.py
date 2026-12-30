@@ -306,6 +306,13 @@ def test_the_doors_and_the_started_phrases_are_the_apis_own():
         assert f'"{doors.id_key}":' in source or f"{doors.id_key}=" in source, doors.id_key
 
 
+def test_a_writeup_carries_the_format_and_the_instructions_given(harness):
+    out = harness.run("--writeup", "--dry-run", "--writeup-format", "blog_post", "--writeup-instructions",
+                      "Write everything in Hindi (hi-IN).").stdout
+    assert ('{"topic": "pipeline verification", "formats_requested": ["blog_post"], '
+            '"settings": {"custom_instructions": "Write everything in Hindi (hi-IN)."}}') in out
+
+
 def test_the_writeup_format_is_the_smallest_target():
     """``linkedin_post`` is the format with the fewest target words in course-workers' FORMAT_CONFIGS."""
     source = _origin_main_file(COURSE_WORKERS_REPO, "src/workers/stages/writeup_generate/worker.py")
@@ -808,6 +815,9 @@ def test_an_id_that_is_not_one_path_segment_is_refused(flow, target_id):
 #: The value flags only the intake takes: tests/test_verification_intake.py pins them.
 INTAKE_VALUE_FLAGS = {"--notes-file", "--intake-record"}
 
+#: The value flags only a writeup takes.
+WRITEUP_VALUE_FLAGS = {"--writeup-format", "--writeup-instructions"}
+
 #: Every mode, the arguments that choose it, and each flag it takes that carries a value (an export's id has its own
 #: guard, pinned above).
 VALUE_FLAGS = {
@@ -818,7 +828,8 @@ VALUE_FLAGS = {
                                       "--on-behalf-of-email")),
     "class": (FLOWS["class"]["args"], ("--topic", "--duration", "--style", "--language", "--on-behalf-of",
                                        "--on-behalf-of-email")),
-    "writeup": (FLOWS["writeup"]["args"], ("--topic", "--on-behalf-of", "--on-behalf-of-email")),
+    "writeup": (FLOWS["writeup"]["args"], ("--topic", "--writeup-format", "--writeup-instructions", "--on-behalf-of",
+                                           "--on-behalf-of-email")),
     "video-export": (FLOWS["video-export"]["args"], ("--on-behalf-of", "--on-behalf-of-email")),
     "scorm-export": (FLOWS["scorm-export"]["args"], ("--on-behalf-of", "--on-behalf-of-email")),
 }
@@ -859,7 +870,8 @@ def test_every_flag_that_takes_a_value_is_guarded():
     assert {"--topic", "--dry-run", "--course-video-export|--scorm-export"} <= set(arms), sorted(arms)
     takes_value = {flag for flag, body in arms.items() if "shift 2" in body and "|" not in flag}
     guarded = {flag for flag, body in arms.items() if body.startswith('require_value "$@";')}
-    assert takes_value == guarded == set(VALUE_FLAGS["podcast"][1]) | INTAKE_VALUE_FLAGS, (sorted(takes_value), sorted(guarded))
+    assert takes_value == guarded == set(VALUE_FLAGS["podcast"][1]) | INTAKE_VALUE_FLAGS | WRITEUP_VALUE_FLAGS, (
+        sorted(takes_value), sorted(guarded))
 
 
 #: Per flow, each value flag it takes: a value that is not its default, and the body key that carries it.
@@ -868,7 +880,9 @@ FLAG_IN_BODY = {
               "--duration": ("1.0", "lesson_duration_min", 1.0),
               "--style": ("Interview", "style", "Interview"),
               "--language": ("fr-FR", "language", "fr-FR")},
-    "writeup": {"--topic": ("binary search trees", "topic", "binary search trees")},
+    "writeup": {"--topic": ("binary search trees", "topic", "binary search trees"),
+                "--writeup-format": ("blog_post", "formats_requested", ["blog_post"]),
+                "--writeup-instructions": ("Write in Hindi.", "settings", {"custom_instructions": "Write in Hindi."})},
 }
 
 
