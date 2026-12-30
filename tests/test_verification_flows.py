@@ -306,6 +306,13 @@ def test_the_doors_and_the_started_phrases_are_the_apis_own():
         assert f'"{doors.id_key}":' in source or f"{doors.id_key}=" in source, doors.id_key
 
 
+def test_a_writeup_carries_the_format_and_the_instructions_given(harness):
+    out = harness.run("--writeup", "--dry-run", "--writeup-format", "blog_post", "--writeup-instructions",
+                      "Write everything in Hindi (hi-IN).").stdout
+    assert ('{"topic": "pipeline verification", "formats_requested": ["blog_post"], '
+            '"settings": {"custom_instructions": "Write everything in Hindi (hi-IN)."}}') in out
+
+
 def test_the_writeup_format_is_the_smallest_target():
     """``linkedin_post`` is the format with the fewest target words in course-workers' FORMAT_CONFIGS."""
     source = _origin_main_file(COURSE_WORKERS_REPO, "src/workers/stages/writeup_generate/worker.py")
@@ -818,7 +825,8 @@ VALUE_FLAGS = {
                                       "--on-behalf-of-email")),
     "class": (FLOWS["class"]["args"], ("--topic", "--duration", "--style", "--language", "--on-behalf-of",
                                        "--on-behalf-of-email")),
-    "writeup": (FLOWS["writeup"]["args"], ("--topic", "--on-behalf-of", "--on-behalf-of-email")),
+    "writeup": (FLOWS["writeup"]["args"], ("--topic", "--writeup-format", "--writeup-instructions", "--on-behalf-of",
+                                           "--on-behalf-of-email")),
     "video-export": (FLOWS["video-export"]["args"], ("--on-behalf-of", "--on-behalf-of-email")),
     "scorm-export": (FLOWS["scorm-export"]["args"], ("--on-behalf-of", "--on-behalf-of-email")),
 }
