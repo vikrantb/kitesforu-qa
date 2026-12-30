@@ -134,11 +134,13 @@ INTAKE_WAIT_BEGAN=""
 finish() { EXPLAINED="true"; exit "$1"; }
 on_exit() {
   local rc=$?
+  trap '' TERM HUP INT   # a second signal must not end the script before it has said what was bought
   # `|| true`: a failing cleanup must not end the trap (errexit applies inside it) before the `exit 8` below.
   [[ -n "$SLEEP_PID" ]] && { kill "$SLEEP_PID" 2>/dev/null || true; }
   if [[ -n "$RUNNER_PID" ]]; then
     # It stops before Create, or waits for the reply to the Create it sent; its exit code says which.
     local runner_rc=0
+    echo "Stopping: if Create was sent, its reply is waited for (up to 2 minutes), so the $NOUN it bought is named." >&2
     kill "$RUNNER_PID" 2>/dev/null || true
     wait "$RUNNER_PID" 2>/dev/null || runner_rc=$?
     case "$runner_rc" in

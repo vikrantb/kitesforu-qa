@@ -361,6 +361,10 @@ def _reply_json(raw: bytes) -> Any:
         return None
 
 
+#: A stopped script sends the first; a closed terminal sends the second to the script and this run alike.
+STOP_SIGNALS = (signal.SIGTERM, signal.SIGHUP)
+
+
 class ToldToStop(Exception):
     """The script that started the run was stopped before Create was sent."""
 
@@ -370,7 +374,7 @@ def run(*, api_base: str, plan_doc: Dict[str, Any], record_path: str, owner: str
         ) -> Tuple[int, Dict[str, Any]]:
     """The intake, then Create. Returns ``(exit code, record)``; the record is on disk on every path.
 
-    A SIGTERM stops the run before Create. Once Create is sent it is let finish, so the job it bought is named."""
+    A stop signal ends the run before Create. Once Create is sent it is let finish, so the job it bought is named."""
     clock = clock or Clock()
     record = new_record(plan_doc=plan_doc, owner=owner, api_base=api_base)
     sent = json.loads(plan_doc["payload"])
@@ -398,9 +402,11 @@ def run(*, api_base: str, plan_doc: Dict[str, Any], record_path: str, owner: str
 
     def told_to_stop(_signum: int, _frame: Any) -> None:
         if not create_was_sent:
+            for number in STOP_SIGNALS:   # a second one would interrupt the writing of the record
+                signal.signal(number, signal.SIG_IGN)
             raise ToldToStop()
 
-    before = signal.signal(signal.SIGTERM, told_to_stop)
+    before = {number: signal.signal(number, told_to_stop) for number in STOP_SIGNALS}
     try:
         # 1. The owner's trial, as the Canvas reads it on load. It changes nothing a run sends; it is recorded, and an
         #    exhausted trial stops the run before the intake spends anything.
@@ -518,7 +524,8 @@ def run(*, api_base: str, plan_doc: Dict[str, Any], record_path: str, owner: str
         return stop(code, "crashed", f"the intake run stopped on {type(exc).__name__}: {exc}"
                     + (": a job MAY exist" if code == MAY_EXIST else ": Create was never sent"))
     finally:
-        signal.signal(signal.SIGTERM, before)
+        for number, handler in before.items():
+            signal.signal(number, handler)
 
 
 def record_finish(record_path: str, *, exit_code: int, last_status: str, video_expected: bool,

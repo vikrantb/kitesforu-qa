@@ -567,20 +567,24 @@ def test_the_intake_run_creates_through_the_script_and_the_wait_finishes_its_rec
     (vi.UNDERSTAND_PATH, {"understand_takes_s": 2.0}, "told_to_stop", 143, "No job was created"),
     (vi.EXECUTE_PATH, {"execute_takes_s": 2.0}, "created", 8, "job_test_1 WAS created"),
 ])
+@pytest.mark.parametrize("to_all", [False, True], ids=["the script", "its whole group"])
 def test_a_script_told_to_stop_buys_nothing_new_and_names_what_it_bought(
-        harness, workers_src, tmp_path, stopped_at, slow, outcome, exit_code, said):
+        harness, workers_src, tmp_path, stopped_at, slow, outcome, exit_code, said, to_all):
     harness.fresh_ack()
     with FakeApi(**slow) as api:
         proc = subprocess.Popen(
             ["/bin/bash", str(harness.script), *INTAKE, *FREE_OWNER, "--intake-record", str(tmp_path / "r.json")],
             env=harness.env({"WORKERS_SRC": workers_src, "API_BASE": api.url, **NO_PROXY_ENV}),
-            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, start_new_session=True)
         try:
             deadline = time.time() + 60
             while f"POST {stopped_at}" not in api.paths() and time.time() < deadline:
                 time.sleep(0.05)
             assert f"POST {stopped_at}" in api.paths(), "the run never got there"
-            proc.send_signal(signal.SIGTERM)
+            for _again in range(2):   # the second one comes while the script waits for Create's reply
+                if proc.poll() is None:
+                    os.killpg(proc.pid, signal.SIGTERM) if to_all else proc.send_signal(signal.SIGTERM)
+                time.sleep(0.5)
             _out, err = proc.communicate(timeout=20)
         finally:
             if proc.poll() is None:
