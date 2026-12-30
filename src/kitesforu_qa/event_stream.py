@@ -26,7 +26,7 @@ def json_events(chunks: Iterable[str]) -> Iterator[Dict[str, Any]]:
         buf += chunk
         while "\n\n" in buf:
             raw, buf = buf.split("\n\n", 1)
-            for line in raw.splitlines():
+            for line in raw.split("\n"):  # not splitlines: the JSON may hold a raw U+2028 or U+0085
                 if not line.startswith("data:"):
                     continue
                 payload = line[len("data:"):].strip()

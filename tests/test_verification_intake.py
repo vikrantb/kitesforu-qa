@@ -29,6 +29,7 @@ import pytest
 QA = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(QA / "scripts"))
 import verification_intake as vi  # noqa: E402
+from kitesforu_qa.event_stream import json_events  # noqa: E402
 from test_create_verification_job import DEAD, Harness, snap  # noqa: E402
 
 API_REPO = Path(os.environ.get("KFU_API_REPO") or "/Users/vikrantbhosale/gitprojects/kitesforu/kitesforu-api")
@@ -53,14 +54,14 @@ def harness(tmp_path):
 FREE_TRIAL = {"tier": "free", "is_free_tier": True, "used": 0, "cap": 10, "remaining": 10, "exhausted": False}
 
 
-def brief_event(*, product: Optional[str] = "short", length: Any = 0.5) -> Dict[str, Any]:
+def brief_event(*, product: Optional[str] = "short", length: Any = 0.5, visuals_on: bool = False) -> Dict[str, Any]:
     """A ``brief`` event in the shape the api streams (``intake_stream.py``), synthetic throughout."""
     return {"type": "brief", "session_id": "ses_synthetic_1", "product": product, "title": "Why bread goes stale",
             "brief": {"idea": {"text": "Staling is water moving, not drying out.", "source": "derived:understanding",
                                "quote": ""},
                       "piece": {"text": "A 30-second vertical short.", "source": "stated:user_words",
                                 "quote": "30-second"},
-                      "length_minutes": length, "truth_kind": "real", "aspect_ratio": "9:16",
+                      "length_minutes": length, "truth_kind": "invented" if visuals_on else "real", "aspect_ratio": "9:16",
                       "questions": [{"id": "q_audience", "text": "Who will watch it?", "why": "It sets the words.",
                                      "options": [{"label": "Curious adults", "makes": "plain words",
                                                   "is_recommended": True},
@@ -69,6 +70,7 @@ def brief_event(*, product: Optional[str] = "short", length: Any = 0.5) -> Dict[
                                      "answer": "", "answer_words": ""}],
                       "questions_not_asked": [{"text": "Which bread?", "why_not": "Any loaf shows it."}],
                       "material": []},
+            "execute_defaults": {"wants_visuals": True} if visuals_on else {},
             "intake_fields": [{"key": "quality_tier", "kind": "quality_picker", "value": "medium"}]}
 
 
@@ -166,7 +168,7 @@ def plan_doc(*, longest: float = 0.5, tier: str = "", language: str = "") -> Dic
     """What ``plan`` hands ``run``, without the pricing (which ``run`` never reads)."""
     return {"payload": json.dumps({"understand": vi.understand_body(IDEA),
                                    "execute": vi.execute_body(vi.SESSION_PLACEHOLDER, tier=tier, language=language)}),
-            "longest_minutes": longest, "tier_priced": tier or vi.UNTOUCHED_TIER}
+            "longest_minutes": longest, "visuals_priced": False, "tier_priced": tier or vi.UNTOUCHED_TIER}
 
 
 def run_against(api: FakeApi, record: Path, **kw: Any) -> Tuple[int, Dict[str, Any]]:
@@ -249,6 +251,7 @@ def test_the_run_sends_the_owner_and_the_key_on_every_request(tmp_path):
     (brief_event(length=None), "states no length"),
     (brief_event(product="course"), "product is 'course'"),
     (brief_event(product=None), "product is None"),
+    (brief_event(visuals_on=True), "with its pictures on"),
 ])
 def test_create_is_not_pressed_on_a_brief_the_estimate_does_not_describe(tmp_path, brief, needle):
     events = [e if e.get("type") != "brief" else brief for e in standard_events()]
@@ -260,6 +263,51 @@ def test_create_is_not_pressed_on_a_brief_the_estimate_does_not_describe(tmp_pat
     on_disk = json.loads(record.read_text())
     assert on_disk["outcome"] == "refused_before_create" and needle in on_disk["why"]
     assert on_disk["questions"], "a refused brief's questions must still be in the record for the critics"
+
+
+def test_a_run_priced_with_the_pictures_presses_create_on_an_invented_story(tmp_path):
+    events = [brief_event(visuals_on=True) if e.get("type") == "brief" else e for e in standard_events()]
+    with FakeApi(events=events) as api:
+        code, rec = run_against(api, tmp_path / "r.json", plan={**plan_doc(), "visuals_priced": True})
+    assert (code, rec["outcome"]) == (vi.CREATED, "created"), rec["_said"]
+
+
+@pytest.mark.parametrize("execute", [(200, None), (500, {"detail": "error"})])
+def test_a_record_that_cannot_be_written_after_create_still_says_a_job_may_exist(tmp_path, monkeypatch, execute):
+    write, failed = vi.write_record, []
+
+    def fails_once_after_create(path, record):
+        if record["execute"]["http"] is not None and not failed:
+            failed.append(True)
+            raise OSError("no space left on device")
+        write(path, record)
+
+    monkeypatch.setattr(vi, "write_record", fails_once_after_create)
+    with FakeApi(execute=execute) as api:
+        code, rec = run_against(api, tmp_path / "r.json")
+    assert failed and (code, rec["outcome"]) == (vi.MAY_EXIST, "crashed")
+    assert "a job MAY exist" in rec["why"]
+
+
+def test_the_record_on_disk_says_create_was_sent_while_it_is_in_flight(tmp_path, monkeypatch):
+    record, seen, request = tmp_path / "r.json", [], vi._request
+
+    def looks_at_the_disk(url, **kw):
+        if url.endswith(vi.EXECUTE_PATH):
+            seen.append(json.loads(record.read_text()))
+        return request(url, **kw)
+
+    monkeypatch.setattr(vi, "_request", looks_at_the_disk)
+    with FakeApi() as api:
+        run_against(api, record)
+    (at_create,) = seen
+    assert at_create["outcome"] == "execute_sent" and at_create["execute"]["body"] and at_create["questions"]
+
+
+@pytest.mark.parametrize("mark", ["\u2028", "\u2029", "\u0085"])
+def test_a_brief_that_quotes_an_odd_line_break_is_read(mark):
+    event = {"type": "brief", "title": f"one{mark}two"}
+    assert list(json_events([f"data: {json.dumps(event, ensure_ascii=False)}\n\n"])) == [event]
 
 
 def test_an_exhausted_trial_stops_the_run_before_the_intake_spends(tmp_path):
@@ -340,6 +388,27 @@ def test_the_plan_prices_the_costlier_shape_and_gates_the_default_at_medium(work
     assert out["est_low"] < out["est_high"]
     low = vi.plan(topic=IDEA, duration="0.5", tier="low", language="", workers_src=workers_src)
     assert low["needs_ack"] is False and low["est_high"] < out["est_high"]
+    # An approved run covers an invented story's pictures; one that needs no approval leaves them out, and stops on them.
+    assert "with its pictures on" in out["est"] and out["visuals_priced"] is True
+    assert "with its pictures on" not in low["est"] and low["visuals_priced"] is False
+
+
+def test_the_estimate_runs_from_the_cheapest_shape_to_the_costliest(monkeypatch):
+    prices = {(False, False): (1.0, 2.0), (False, True): (0.5, 3.0), (True, False): (4.0, 9.0), (True, True): (5.0, 6.0)}
+    monkeypatch.setattr(vi.vj, "_workers", lambda _src: {})
+    monkeypatch.setattr(vi.vj, "quote_paid_images", lambda _w: None)
+    monkeypatch.setattr(vi, "_price_one_shape", lambda _w, body, *, short, images: vi.vj.Estimate(
+        text="x", low=prices["wants_visuals" in body, short][0], high=prices["wants_visuals" in body, short][1], detail=[]))
+    plain, pictures = vi.priced_body(tier="", duration=0.5), vi.priced_body(tier="", duration=0.5, visuals_on=True)
+    both = vi.piece_estimate("src", plain, visuals_body=pictures)
+    assert (both.low, both.high) == pytest.approx((0.534, 9.034))
+    assert vi.piece_estimate("src", plain).high == pytest.approx(3.034)
+
+
+@pytest.mark.parametrize("wrong", [{"tier": "banana"}, {"duration": "0"}])
+def test_a_tier_or_a_length_no_piece_has_is_refused_before_the_intake(wrong):
+    with pytest.raises(ValueError):
+        vi.plan(**{"topic": IDEA, "duration": "0.5", "tier": "", "language": "", "workers_src": "unused", **wrong})
 
 
 def test_a_piece_the_plan_cannot_price_is_refused():
@@ -471,6 +540,17 @@ def test_the_intake_run_creates_through_the_script_and_the_wait_finishes_its_rec
     for name in ("X-On-Behalf-Of", "X-On-Behalf-Of-Email", "Content-Type", "Accept"):
         assert sent.get(name) == printed[name], name
     assert sent["Authorization"] == "Bearer dummy-test-key"
+
+
+def test_a_shorts_wait_does_not_end_when_only_its_audio_is_done(harness, workers_src, tmp_path):
+    record = tmp_path / "r.json"
+    harness.fresh_ack()
+    harness.statuses([snap("running"), snap("completed")])
+    with FakeApi() as api:
+        r = harness.run(*INTAKE, *FREE_OWNER, "--intake-record", str(record), "--wait",
+                        env={"WORKERS_SRC": workers_src, "API_BASE": api.url, **NO_PROXY_ENV})
+    assert r.returncode == 4, (r.stdout, r.stderr[-1500:])
+    assert json.loads(record.read_text())["finished"]["waited_for"] == "video"
 
 
 @pytest.mark.parametrize("execute, rc", [((429, {"detail": "no"}), 1), ((500, {"detail": "error"}), 8)])

@@ -77,6 +77,9 @@ CANVAS_PLATFORMS = ("youtube",)
 #: The tier an untouched quality control runs at: the api's ``DEFAULT_QUALITY_TIER``.
 UNTOUCHED_TIER = "medium"
 
+#: The qualities the control offers.
+PICKED_TIERS = ("low", "medium", "high", "ultra")
+
 #: The products ``POST /v1/create/execute`` makes from an understood session; it answers 422 for the rest.
 EXECUTED_PRODUCTS = ("short", "episode")
 
@@ -126,11 +129,18 @@ def execute_body(session_id: str, *, tier: str = "", language: str = "", no_musi
     return body
 
 
-def priced_body(*, tier: str, duration: float) -> Dict[str, Any]:
+def priced_body(*, tier: str, duration: float, visuals_on: bool = False) -> Dict[str, Any]:
     """The podcast request the api builds from the brief, in the keys the estimate and the ACK gate read: the tier the
-    piece runs at and the longest length the run may make. No visuals key: the Canvas sends none, so the producer's
-    own default decides, and the grant priced is what it may buy then."""
-    return {"quality_tier": tier or UNTOUCHED_TIER, "duration_min": float(duration)}
+    piece runs at and the longest length the run may make. The Canvas sends no visuals key, so the producer's own
+    default decides what it may buy; ``visuals_on`` is the request for a brief whose pictures the api turns on itself."""
+    body: Dict[str, Any] = {"quality_tier": tier or UNTOUCHED_TIER, "duration_min": float(duration)}
+    return {**body, "wants_visuals": True} if visuals_on else body
+
+
+def turns_visuals_on(event: Dict[str, Any]) -> bool:
+    """Whether Create on this brief makes the piece with its pictures on although the run sends no visuals key: the api
+    does it for an invented story on a paid account, and says so beside the brief (``execute_defaults``)."""
+    return (event.get("execute_defaults") or {}).get("wants_visuals") is True
 
 
 def _price_one_shape(w: Dict[str, Any], body: Dict[str, Any], *, short: bool,
@@ -142,9 +152,10 @@ def _price_one_shape(w: Dict[str, Any], body: Dict[str, Any], *, short: bool,
     return vj.estimate(body, clips=clips, images=images, short=short, grant=grant)
 
 
-def piece_estimate(workers_src: str, body: Dict[str, Any]) -> vj.Estimate:
-    """The intake plus the piece: the costlier of an episode and a short (the brief decides which), each with what the
-    producer may grant it. Raises :class:`verification_job.PricingUnavailable` rather than guess."""
+def piece_estimate(workers_src: str, body: Dict[str, Any], *, visuals_body: Optional[Dict[str, Any]] = None) -> vj.Estimate:
+    """The intake plus the piece: from the cheapest to the costliest shape the brief may choose, an episode or a short,
+    each with what the producer may grant it, and each again as ``visuals_body`` when the run may make that too. Raises
+    :class:`verification_job.PricingUnavailable` rather than guess."""
     if not workers_src:
         raise vj.PricingUnavailable("the piece may buy paid stills and a clip, and no --workers-src was given to "
                                     "price them")
@@ -153,7 +164,8 @@ def piece_estimate(workers_src: str, body: Dict[str, Any]) -> vj.Estimate:
         with contextlib.redirect_stdout(noise), contextlib.redirect_stderr(noise):
             w = vj._workers(workers_src)
             images = vj.quote_paid_images(w)
-            shapes = [(name, _price_one_shape(w, body, short=short, images=images))
+            shapes = [(name + note, _price_one_shape(w, one, short=short, images=images))
+                      for one, note in ((body, ""), (visuals_body, " with its pictures on")) if one is not None
                       for name, short in (("an episode", False), ("a short", True))]
     except Exception as exc:
         tail = "\n".join(noise.getvalue().strip().splitlines()[-15:])
@@ -171,7 +183,7 @@ def piece_estimate(workers_src: str, body: Dict[str, Any]) -> vj.Estimate:
                            detail=detail)
     lo = _INTAKE_BAND[0] + min(float(v) for v in lows)   # type: ignore[arg-type]
     hi = _INTAKE_BAND[1] + max(float(v) for v in highs)  # type: ignore[arg-type]
-    return vj.Estimate(text=f"~{vj._span(lo, hi)} = {_INTAKE_BAND[2]} + the piece, the costlier of two shapes "
+    return vj.Estimate(text=f"~{vj._span(lo, hi)} = {_INTAKE_BAND[2]} + the piece, the costliest shape "
                             f"(the brief picks): {each}", low=lo, high=hi, detail=detail)
 
 
@@ -183,22 +195,31 @@ def plan(*, topic: str, duration: str, tier: str, language: str, workers_src: st
     if len(notes) > NOTES_MAX_CHARS:
         raise ValueError(f"--notes-file holds {len(notes)} characters and the api reads {NOTES_MAX_CHARS}")
     longest = float(duration)
+    if not longest > 0:
+        raise ValueError(f"--duration {duration} is not a length a piece can have")
+    if tier and tier not in PICKED_TIERS:
+        raise ValueError(f"--tier {tier} is not one of {', '.join(PICKED_TIERS)}")
     payload = json.dumps({"understand": understand_body(topic, notes),
                           "execute": execute_body(SESSION_PLACEHOLDER, tier=tier, language=language,
                                                   no_music=no_music)})
     body = priced_body(tier=tier, duration=longest)
     needs_ack, reason = vj.ack_decision(body)
-    est = piece_estimate(workers_src, body)
+    # A run the founder approves is priced with the pictures an invented story turns on. One that needs no approval is
+    # not, and stops before Create on such a brief.
+    est = piece_estimate(workers_src, body,
+                         visuals_body=priced_body(tier=tier, duration=longest, visuals_on=True) if needs_ack else None)
     detail = list(est.detail)
     if detail and catalog_label:
         detail.insert(0, f"priced from {catalog_label}")
     steps = [
         "then no answer: the person keeps every recommended option, so no POST {api}" + ANSWER_PATH + " is made",
         "then POST {api}" + EXECUTE_PATH + f"   (the brief's session; the run stops before it when the brief is not "
-        f"a short or an episode, or states no length or one over {longest:g} min)",
+        f"a short or an episode, or states no length or one over {longest:g} min"
+        + ("" if needs_ack else ", or turns its pictures on, which this estimate leaves out") + ")",
     ]
     return {"payload": payload, "est": est.text, "est_low": est.low, "est_high": est.high, "est_detail": detail,
             "needs_ack": needs_ack, "ack_reason": reason, "warnings": [], "longest_minutes": longest,
+            "visuals_priced": needs_ack,
             "tier_priced": body["quality_tier"], "understand_path": UNDERSTAND_PATH, "trial_path": TRIAL_PATH,
             "steps": steps}
 
@@ -278,7 +299,7 @@ def kept_questions(brief: Dict[str, Any]) -> List[Dict[str, Any]]:
     return out
 
 
-def refusal_before_create(event: Dict[str, Any], longest: float) -> str:
+def refusal_before_create(event: Dict[str, Any], longest: float, *, visuals_priced: bool) -> str:
     """Why the run will not press Create on this brief, or ``""`` when it will (see the module docstring)."""
     product = event.get("product")
     if product not in EXECUTED_PRODUCTS:
@@ -290,6 +311,9 @@ def refusal_before_create(event: Dict[str, Any], longest: float) -> str:
     if float(length) > longest + 1e-9:
         return (f"the brief asks for {float(length):g} min, longer than the {longest:g} min this run priced and was "
                 f"approved for: say the length in the idea, or pass a larger --duration")
+    if turns_visuals_on(event) and not visuals_priced:
+        return ("the api makes this invented story with its pictures on, which this run did not price or ask approval "
+                "for: run it at --tier medium, which does both")
     return ""
 
 
@@ -327,6 +351,7 @@ def run(*, api_base: str, plan_doc: Dict[str, Any], record_path: str, owner: str
     record = new_record(plan_doc=plan_doc, owner=owner, api_base=api_base)
     sent = json.loads(plan_doc["payload"])
     longest = float(plan_doc["longest_minutes"])
+    create_was_sent = False
     headers = {"Authorization": f"Bearer {key}"}
     if owner:
         headers["X-On-Behalf-Of"] = owner
@@ -408,7 +433,7 @@ def run(*, api_base: str, plan_doc: Dict[str, Any], record_path: str, owner: str
                         "created; the intake's own model calls were spent.")
 
         # 3. The person keeps every recommendation (no fold call) and presses Create, unless the run must not.
-        refusal = refusal_before_create(brief_event, longest)
+        refusal = refusal_before_create(brief_event, longest, visuals_priced=plan_doc["visuals_priced"])
         if refusal:
             return stop(NOTHING_CREATED, "refused_before_create",
                         f"Create was not pressed: {refusal}. No job was created; the intake's own model calls were "
@@ -421,7 +446,10 @@ def run(*, api_base: str, plan_doc: Dict[str, Any], record_path: str, owner: str
         body = {**sent["execute"], "session_id": session_id}
         record["execute"]["body"] = body
         t0 = clock.since_begin() or 0.0
+        # On disk before it is sent: a runner killed while Create is in flight leaves a record that says so.
         record["outcome"] = "execute_sent"
+        write_record(record_path, record)
+        create_was_sent = True
         try:
             with _request(api_base + EXECUTE_PATH, headers={**headers, "Content-Type": "application/json"},
                           body=body, timeout=REQUEST_TIMEOUT_S) as resp:
@@ -452,7 +480,7 @@ def run(*, api_base: str, plan_doc: Dict[str, Any], record_path: str, owner: str
                     f"Create answered HTTP {code} with no job id. A job MAY have been created and charged: check the "
                     f"owner's library before re-running. Reply: {json.dumps(reply, ensure_ascii=False)[:500]}")
     except Exception as exc:  # noqa: BLE001 — a crash after Create was sent leaves a job that MAY exist
-        code = MAY_EXIST if record["outcome"] == "execute_sent" else NOTHING_CREATED
+        code = MAY_EXIST if create_was_sent else NOTHING_CREATED
         return stop(code, "crashed", f"the intake run stopped on {type(exc).__name__}: {exc}"
                     + (": a job MAY exist" if code == MAY_EXIST else ": Create was never sent"))
 
