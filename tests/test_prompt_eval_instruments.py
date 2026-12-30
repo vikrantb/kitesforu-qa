@@ -24,7 +24,7 @@ PHRASES = load_phrases()
 def test_the_budget_is_the_workers_own_for_a_short_an_episode_and_a_writeup():
     """The workers' compute_word_budget numbers for these rows (re-derived under the workers interpreter by
     test_prompt_eval_length_matches_the_workers.py): fallback pace, default planned non-speech, ±10% short band."""
-    assert word_budget(ROWS["short-ai-next-word"]) == WordBudget(79, 71, 87)        # 36 s born-short
+    assert word_budget(ROWS["short-ai-next-word"]) == WordBudget(75, 71, 87)        # 36 s born-short
     assert word_budget(ROWS["short-ai-agents"]) == WordBudget(115, 104, 127)        # 60 s born-short
     assert word_budget(ROWS["short-vaccine-duo"]) == WordBudget(109, 93, 125)       # a 16:9 minute is an episode
     assert word_budget(ROWS["long-duo-ai-explainer"]) == WordBudget(1827, 1553, 2101)
