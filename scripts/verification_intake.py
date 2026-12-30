@@ -90,10 +90,22 @@ FREE_PREVIEW_MIN = 0.5
 #: Stands in for the session id the brief names, in the planned execute body.
 SESSION_PLACEHOLDER = "<session_id from the brief>"
 
-#: The intake's own model calls: the eight discovery passes, the brief and the material. A MEAN, not a bound: $2.92 of
-#: LLM spend over the 86 intakes the api logged in the 30 days to 2026-12-26 (its per-attempt logs; synthesis $1.447,
-#: material $0.851, the eight passes $0.618). No per-intake maximum was measured, so the high end is the mean too.
-_INTAKE_BAND = (0.034, 0.034, "intake ~$0.034 (the mean of 86 intakes, 30 days to 2026-12-26; not a bound)")
+#: The intake's own model calls (the eight discovery passes, the brief and the material), in dollars: the mean and the
+#: costliest of the 86 intakes the api logged in the 30 days to 2026-12-26, none with notes.
+_INTAKE_MEAN, _INTAKE_MOST = 0.034, 0.059
+#: What one character of pasted notes adds: each of the ten calls reads the notes whole. An estimate, at 4 characters a
+#: token and the catalog's input prices: 50,000 characters add about $0.08.
+_NOTES_USD_PER_CHAR = 0.0000016
+
+
+def intake_band(notes_chars: int = 0) -> Tuple[float, float, str]:
+    """The low, the high and the words of what the intake itself costs for a request with this much pasted text."""
+    notes = notes_chars * _NOTES_USD_PER_CHAR
+    with_notes = f", and ~${notes:.3f} for {notes_chars} characters of notes" if notes_chars else ""
+    return (_INTAKE_MEAN + notes, _INTAKE_MOST + notes,
+            f"intake ~${_INTAKE_MEAN + notes:.3f}-{_INTAKE_MOST + notes:.3f} (the mean and the most of 86 intakes, 30 days to "
+            f"2026-12-26{with_notes})")
+
 
 #: How long a read of the stream may wait for the next bytes, in seconds: the Canvas's own stall bound
 #: (``understandingApi.ts`` ``STREAM_SILENCE_MS``), past the brief's 60 s budget per attempt on a three-model chain.
@@ -152,7 +164,8 @@ def _price_one_shape(w: Dict[str, Any], body: Dict[str, Any], *, short: bool,
     return vj.estimate(body, clips=clips, images=images, short=short, grant=grant)
 
 
-def piece_estimate(workers_src: str, body: Dict[str, Any], *, visuals_body: Optional[Dict[str, Any]] = None) -> vj.Estimate:
+def piece_estimate(workers_src: str, body: Dict[str, Any], *, visuals_body: Optional[Dict[str, Any]] = None,
+                   notes_chars: int = 0) -> vj.Estimate:
     """The intake plus the piece: from the cheapest to the costliest shape the brief may choose, an episode or a short,
     each with what the producer may grant it, and each again as ``visuals_body`` when the run may make that too. Raises
     :class:`verification_job.PricingUnavailable` rather than guess."""
@@ -176,14 +189,15 @@ def piece_estimate(workers_src: str, body: Dict[str, Any], *, visuals_body: Opti
         raise vj.PricingUnavailable(f"the workers selector raised {type(exc).__name__}: {exc}") from exc
     each = "; ".join(f"as {name}: {e.text}" for name, e in shapes)
     detail = list(shapes[0][1].detail)
+    intake_low, intake_high, intake_text = intake_band(notes_chars)
     lows = [e.low for _, e in shapes]
     highs = [e.high for _, e in shapes]
     if any(v is None for v in lows + highs):
-        return vj.Estimate(text=f"unknown = {_INTAKE_BAND[2]} + the piece, {each}", low=None, high=None,
+        return vj.Estimate(text=f"unknown = {intake_text} + the piece, {each}", low=None, high=None,
                            detail=detail)
-    lo = _INTAKE_BAND[0] + min(float(v) for v in lows)   # type: ignore[arg-type]
-    hi = _INTAKE_BAND[1] + max(float(v) for v in highs)  # type: ignore[arg-type]
-    return vj.Estimate(text=f"~{vj._span(lo, hi)} = {_INTAKE_BAND[2]} + the piece, the costliest shape "
+    lo = intake_low + min(float(v) for v in lows)   # type: ignore[arg-type]
+    hi = intake_high + max(float(v) for v in highs)  # type: ignore[arg-type]
+    return vj.Estimate(text=f"~{vj._span(lo, hi)} = {intake_text} + the piece, the costliest shape "
                             f"(the brief picks): {each}", low=lo, high=hi, detail=detail)
 
 
@@ -207,7 +221,8 @@ def plan(*, topic: str, duration: str, tier: str, language: str, workers_src: st
     # A run the founder approves is priced with the pictures an invented story turns on. One that needs no approval is
     # not, and stops before Create on such a brief.
     est = piece_estimate(workers_src, body,
-                         visuals_body=priced_body(tier=tier, duration=longest, visuals_on=True) if needs_ack else None)
+                         visuals_body=priced_body(tier=tier, duration=longest, visuals_on=True) if needs_ack else None,
+                         notes_chars=len(notes.strip()))
     detail = list(est.detail)
     if detail and catalog_label:
         detail.insert(0, f"priced from {catalog_label}")

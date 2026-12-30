@@ -387,7 +387,7 @@ def test_an_untouched_create_sends_no_tier_and_a_picked_one_is_sent():
 def test_the_plan_prices_the_costlier_shape_and_gates_the_default_at_medium(workers_src):
     out = vi.plan(topic=IDEA, duration="0.5", tier="", language="", workers_src=workers_src)
     assert out["needs_ack"] is True and out["ack_reason"] == "tier=medium "
-    assert out["est"].startswith("~$") and "intake ~$0.034" in out["est"]
+    assert out["est"].startswith("~$") and "intake ~$0.034-0.059" in out["est"]
     assert "as an episode" in out["est"] and "as a short" in out["est"]
     assert out["est_low"] < out["est_high"]
     low = vi.plan(topic=IDEA, duration="0.5", tier="low", language="", workers_src=workers_src)
@@ -405,8 +405,10 @@ def test_the_estimate_runs_from_the_cheapest_shape_to_the_costliest(monkeypatch)
         text="x", low=prices["wants_visuals" in body, short][0], high=prices["wants_visuals" in body, short][1], detail=[]))
     plain, pictures = vi.priced_body(tier="", duration=0.5), vi.priced_body(tier="", duration=0.5, visuals_on=True)
     both = vi.piece_estimate("src", plain, visuals_body=pictures)
-    assert (both.low, both.high) == pytest.approx((0.534, 9.034))
-    assert vi.piece_estimate("src", plain).high == pytest.approx(3.034)
+    assert (both.low, both.high) == pytest.approx((0.534, 9.059))
+    assert vi.piece_estimate("src", plain).high == pytest.approx(3.059)
+    notes = vi.piece_estimate("src", plain, notes_chars=50_000)
+    assert (notes.low, notes.high) == pytest.approx((0.614, 3.139)) and "50000 characters of notes" in notes.text
 
 
 @pytest.mark.parametrize("wrong", [{"tier": "banana"}, {"duration": "0"}])
