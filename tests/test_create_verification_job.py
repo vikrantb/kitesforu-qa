@@ -65,12 +65,13 @@ class Harness:
         self.ack = root / "FOUNDER_SPEND_ACK"
         self.copy = root / "scripts"
         self.copy.mkdir()
-        for name in ("verification_job.py", "verification_flows.py"):
+        for name in ("verification_job.py", "verification_flows.py", "verification_intake.py"):
             shutil.copy2(SCRIPTS / name, self.copy / name)
         (root / "src" / "kitesforu_qa").mkdir(parents=True)
-        # The package files the script and verification_job.py read: the terminal list and the ONE
-        # readiness rule (stdlib only).
-        for name in ("__init__.py", "job_status.py", "visual_readiness.py", "settled_clips.py"):
+        # The package files the script and its modules read: the terminal list, the ONE readiness rule, and the
+        # intake run's stream reader and execute-reply reader (all stdlib only).
+        for name in ("__init__.py", "job_status.py", "visual_readiness.py", "settled_clips.py", "event_stream.py",
+                     "execute_reply.py"):
             shutil.copy2(QA / "src" / "kitesforu_qa" / name, root / "src" / "kitesforu_qa" / name)
         original = SCRIPT.read_text()
         rewritten = re.sub(r'^ACK_FILE=".*"$', f'ACK_FILE="{self.ack}"', original, flags=re.M)
@@ -1961,3 +1962,30 @@ def test_a_course_does_not_take_the_ending(harness, workers_src):
     """The course door's own refusal, not the ending guard's: the guard refuses this run too."""
     r = harness.run("--course", "--dry-run", *OWNER, "--end-cta", "all", env={"WORKERS_SRC": workers_src})
     assert r.returncode != 0 and "--course does not take --end-cta" in r.stderr, (r.returncode, r.stderr)
+
+
+# ---------------------------------------------------------------------------------------------
+# --say: how names are said, sent as body.pronunciations
+# ---------------------------------------------------------------------------------------------
+
+def test_a_name_and_its_respelling_are_sent(harness):
+    env = {"KFU_WORKERS_REPO": "/nonexistent"}
+    r = harness.run("--dry-run", "--say", "Ngozi=nuh-GOH-zee; Siobhan = shiv-AWN", env=env)
+    assert r.returncode == 0, r.stderr
+    body = json.loads(r.stdout)
+    assert body.pop("pronunciations") == [{"surface_form": "Ngozi", "alias": "nuh-GOH-zee"},
+                                          {"surface_form": "Siobhan", "alias": "shiv-AWN"}]
+    plain = harness.run("--dry-run", env=env)
+    assert body == json.loads(plain.stdout)  # nothing else in the request moves
+
+
+@pytest.mark.parametrize("half", ["Ngozi", "Ngozi=", "=nuh-GOH-zee"])
+def test_half_a_pronunciation_is_refused_before_anything_is_sent(harness, half):
+    r = harness.run("--dry-run", "--say", half, env={"KFU_WORKERS_REPO": "/nonexistent"})
+    assert r.returncode != 0 and "--say takes name=respelling" in r.stderr, r.stderr
+    assert harness.calls() == []
+
+
+def test_a_course_does_not_take_a_pronunciation(harness, workers_src):
+    r = harness.run("--course", "--dry-run", *OWNER, "--say", "Ngozi=nuh-GOH-zee", env={"WORKERS_SRC": workers_src})
+    assert r.returncode != 0 and "--course does not take --say" in r.stderr, (r.returncode, r.stderr)

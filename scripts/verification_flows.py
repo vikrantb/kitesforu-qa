@@ -133,17 +133,17 @@ CLASS_DOORS = Doors(noun="class", create="/v1/classes", id_key="class_id", read=
 #: ``COURSE_TIER_WHEN_UNSTORED``, the same fact.
 LESSON_TIER = vj.COURSE_TIER_WHEN_UNSTORED
 
-#: Each class LLM call's answer budget: ``max_tokens=4000`` on the syllabus call (course-workers ``class_syllabus``)
-#: and on each quiz call (``class_orchestrator/quiz_generator.py``).
-CLASS_CALL_MAX_TOKENS = 4000
+#: Each class LLM call's answer budget: ``max_tokens`` on the syllabus call (course-workers ``class_syllabus``) and
+#: on each quiz call (``class_orchestrator/quiz_generator.py``).
+SYLLABUS_MAX_TOKENS, QUIZ_MAX_TOKENS = 12000, 4000
 #: The model both calls send, at course-workers' rates: each file's ``DEFAULT_LLM_MODEL``, which an ``LLM_MODEL`` env
 #: would replace and no class service sets. It is the only model a call sends with ``ENABLE_CW_PROVIDER_AGNOSTIC``
 #: off, and the head of the call's failover chain with it on.
 CLASS_CALL_RATES = LlmRates("gpt-5.6-luna", 0.20, 1.20)
-#: The output cap of each request one class call can send on that model, a reasoning model: course-workers' request
+#: The output caps of the requests one class call can send on that model, a reasoning model: course-workers' request
 #: seam (``common/openai_request_shape.py``) asks for ``max_completion_tokens`` at twice the answer budget, and asks
 #: once more at twice that when the model answers nothing. Both requests carry the prompt and both are billed.
-CLASS_CALL_SENT_CAPS = (8000, 16000)
+SYLLABUS_SENT_CAPS, QUIZ_SENT_CAPS = (24000, 48000), (8000, 16000)
 
 
 @dataclass(frozen=True)
@@ -161,17 +161,18 @@ SYLLABUS_CALL = MeasuredCall(n=14, median_usd=0.00937, max_usd=0.01698, max_inpu
 QUIZ_CALL = MeasuredCall(n=131, median_usd=0.01260, max_usd=0.02497, max_input_tokens=1552)
 
 
-def capped_call_usd(input_tokens: int) -> float:
-    """One class call at :data:`CLASS_CALL_RATES` with every request it can send at its cap
-    (:data:`CLASS_CALL_SENT_CAPS`), each carrying the prompt. The code caps no input, so the caller names it."""
-    return sum(CLASS_CALL_RATES.usd(input_tokens, cap) for cap in CLASS_CALL_SENT_CAPS)
+def capped_call_usd(input_tokens: int, sent_caps: Tuple[int, ...]) -> float:
+    """One class call at :data:`CLASS_CALL_RATES` with every request it can send at its cap, each carrying the
+    prompt. The code caps no input, so the caller names it."""
+    return sum(CLASS_CALL_RATES.usd(input_tokens, cap) for cap in sent_caps)
 
 
 def class_llm_usd(quizzes: int) -> Tuple[float, float]:
     """The syllabus call and ``quizzes`` quiz calls, as ``(low, high)``: the measured medians' tokens at the least
     they cost at :data:`CLASS_CALL_RATES`, and every call at its caps with the input at the measured maximum."""
     return (CLASS_CALL_RATES.floor_usd_of(SYLLABUS_CALL.median_usd + quizzes * QUIZ_CALL.median_usd, MEASURED_ON),
-            capped_call_usd(SYLLABUS_CALL.max_input_tokens) + quizzes * capped_call_usd(QUIZ_CALL.max_input_tokens))
+            capped_call_usd(SYLLABUS_CALL.max_input_tokens, SYLLABUS_SENT_CAPS)
+            + quizzes * capped_call_usd(QUIZ_CALL.max_input_tokens, QUIZ_SENT_CAPS))
 
 
 def build_class_body(*, topic: str, duration: str, style: str, language: str) -> Dict[str, Any]:
@@ -216,7 +217,7 @@ def class_estimate(body: Dict[str, Any], *, images: Optional[vj.ImageQuote]) -> 
     text = (f"unknown = ~{vj._span(lo, hi)} priced: the syllabus and {quizzes} quiz calls (one per lesson and a "
             f"cumulative one) ~{vj._span(llm_lo, llm_hi)} + {n} lesson episode(s) at {LESSON_TIER} "
             f"~{vj._span(n * lesson.low, n * lesson.high)} (each {lesson.text}) + NOT PRICED: {COVER_CALLS}")
-    rates, first_cap, retry_cap = CLASS_CALL_RATES, CLASS_CALL_SENT_CAPS[0], CLASS_CALL_SENT_CAPS[-1]
+    rates = CLASS_CALL_RATES
     detail = [
         f"lessons: the class door stores no tier, so each lesson job names none and the api runs it at {LESSON_TIER}",
         f"the syllabus and quiz calls: {rates.model}, each stage's default model and the head of its failover chain, "
@@ -226,8 +227,9 @@ def class_estimate(body: Dict[str, Any], *, images: Optional[vj.ImageQuote]) -> 
         f"{vj._usd(SYLLABUS_CALL.max_usd)}; {QUIZ_CALL.n} quiz calls, median {vj._usd(QUIZ_CALL.median_usd)} and max "
         f"{vj._usd(QUIZ_CALL.max_usd)}), at the least their tokens cost on {rates.model} "
         f"({rates.floor_usd_of(1.0, MEASURED_ON):.2f}x their price; its reasoning tokens only add). The high end is "
-        f"every request a call can send at its output cap ({first_cap}, then {retry_cap} on the one retry after an "
-        f"empty answer, for the code's {CLASS_CALL_MAX_TOKENS}-token budget), each with the input at those maxima",
+        f"every request a call can send at its output cap (the syllabus {SYLLABUS_SENT_CAPS[0]}, then "
+        f"{SYLLABUS_SENT_CAPS[-1]} on the one retry after an empty answer; a quiz {QUIZ_SENT_CAPS[0]}, then "
+        f"{QUIZ_SENT_CAPS[-1]}), each with the input at those maxima",
         f"not priced: a failover attempt. With ENABLE_CW_PROVIDER_AGNOSTIC on, a call whose {rates.model} attempt "
         "errors or fails its contract goes on to the next credentialed provider's model, and every attempt that "
         "answered is billed",

@@ -12,6 +12,26 @@ figure is given. `story_judge.py --persona ines-video-maker`, run only when aske
 than the default, about $0.0001 to $0.0003 a job. No product job calls a persona, so what a user's job costs does not
 change. Pricing-page implication: none.
 
+## 2026-12-26 — the verification job can make a piece through the Canvas intake (`--through-intake`: ~$0.18-5.10 a run at the default 30 s and medium, an estimate; ACK-gated; $0 change on every other run)
+
+**Files:** `scripts/create_verification_job.sh`, `scripts/verification_intake.py` (new), `src/kitesforu_qa/event_stream.py`
+(new), `src/kitesforu_qa/execute_reply.py` (new), `scripts/{canary_loop,verification_flows}.py`, `tests/test_verification_intake.py` (new),
+`tests/test_create_verification_job.py`, this entry.
+
+**What a run buys.** The intake's model calls (`POST /v1/create/understand`: eight discovery passes, the brief, the
+material), priced at ~$0.034-0.059: the mean and the most of 86 intakes over the 30 days to 2026-12-26, from the api's
+per-attempt logs. Pasted notes add ~$0.0016 per 1,000 characters (an estimate: ten calls read them whole). Then one
+piece made from the brief at the quality the person picks, untouched = medium, priced at `--duration` (default 0.5 min)
+as the costlier of an episode and a short, each with the paid stills, relimage bases, plates and clip the producer may
+grant it (`verification_job.producer_grant`, the largest over every subscription): ~$0.15-2.54 as an episode,
+~$0.15-2.42 as a short plus the born-short stills it does not bound, and up to ~$5.04 when the brief is an invented
+story on a paid account, whose pictures the api turns on. A run that needs no ACK (`--tier low`) leaves those pictures
+out of its price and stops before Create on such a brief. The high end is an estimate of the most a run costs, not a bound; a free owner's
+grant is smaller. The run refuses Create on a brief longer than the length priced. Untouched, it runs at medium, so every default
+run needs the founder ACK, as a plain `--tier medium` run does. The same change prices a class's outline call at the
+12,000 answer tokens it asks for, not 4,000: the `--class` high end rises by ~$0.058.
+**Pricing-page implication:** none: it is a test path; the price a user sees is not changed.
+
 ## 2026-12-16 — story_judge judges a script a Google model wrote with gpt-5.4-mini rather than refusing it (at most ~$0.0759 a judged Google-written job, against $0 refused on this stack and at most ~$0.0416 on Gemini Flash before it; every other job unchanged)
 
 **Files:** `scripts/story_judge.py`, `tests/test_a_judge_never_grades_its_own_familys_writing.py`,
