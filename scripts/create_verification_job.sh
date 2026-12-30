@@ -602,8 +602,8 @@ if [[ "$DRY_RUN" != "true" && -z "${TEST_API_KEY:-}" ]]; then
     || { echo "TEST_API_KEY not in env and Secret Manager fetch failed" >&2; exit 1; }
 fi
 
-# Born-short routing is a QUERY PARAM (crud.py: `?short_video=true`, P0d). The api always honours it: a
-# duration above the 2-minute short band is clamped into it (podcast_services.clamp_duration_for_short_video).
+# Born-short routing is a QUERY PARAM (crud.py: `?short_video=true`, P0d). The api keeps
+# the length sent, up to 10 minutes, and refuses a longer one with a 422.
 POST_URL="$API_BASE/v1/podcasts"
 [[ "$SHORT" == "true" ]] && POST_URL="${POST_URL}?short_video=true"
 # What the POST creates, the reply key that names it, and the route its status is read on.
