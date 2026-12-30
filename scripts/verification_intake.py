@@ -35,7 +35,8 @@ WHAT THE RUN REFUSES BEFORE CREATE (no job, nothing charged; the intake's own mo
 ------------------------------------------------------------------------------------------------------
 The estimate is priced at ``--duration`` minutes (the longest piece the run may make) and at the costlier of a short
 and an episode, so the run will not press Create on a brief that the estimate does not describe: a length over that,
-no length, or a product that is not a short or an episode. It also stops before the intake on an owner whose free
+no length, a product that is not a short or an episode, or an invented story that turns its pictures on when they were
+not priced (a run that needs no approval). It also stops before the intake on an owner whose free
 trial is used up (``GET /v1/me/free-trial-status``, the read the Canvas makes to grey Create out), which would end in
 an HTTP 402 at Create after the intake's model calls were spent.
 
@@ -49,6 +50,7 @@ import contextlib
 import io
 import json
 import os
+import signal
 import sys
 import time
 import urllib.error
@@ -359,10 +361,16 @@ def _reply_json(raw: bytes) -> Any:
         return None
 
 
+class ToldToStop(Exception):
+    """The script that started the run was stopped before Create was sent."""
+
+
 def run(*, api_base: str, plan_doc: Dict[str, Any], record_path: str, owner: str, owner_email: str, key: str,
         clock: Optional[Clock] = None, say: Callable[[str], None] = lambda m: print(m, file=sys.stderr)
         ) -> Tuple[int, Dict[str, Any]]:
-    """The intake, then Create. Returns ``(exit code, record)``; the record is on disk on every path."""
+    """The intake, then Create. Returns ``(exit code, record)``; the record is on disk on every path.
+
+    A SIGTERM stops the run before Create. Once Create is sent it is let finish, so the job it bought is named."""
     clock = clock or Clock()
     record = new_record(plan_doc=plan_doc, owner=owner, api_base=api_base)
     sent = json.loads(plan_doc["payload"])
@@ -388,6 +396,11 @@ def run(*, api_base: str, plan_doc: Dict[str, Any], record_path: str, owner: str
         say(f"the intake record cannot be written at {record_path} ({exc}). Nothing was sent.")
         return NOTHING_CREATED, record
 
+    def told_to_stop(_signum: int, _frame: Any) -> None:
+        if not create_was_sent:
+            raise ToldToStop()
+
+    before = signal.signal(signal.SIGTERM, told_to_stop)
     try:
         # 1. The owner's trial, as the Canvas reads it on load. It changes nothing a run sends; it is recorded, and an
         #    exhausted trial stops the run before the intake spends anything.
@@ -406,6 +419,8 @@ def run(*, api_base: str, plan_doc: Dict[str, Any], record_path: str, owner: str
         # 2. Begin: the idea goes to the understanding, and the person waits on its stream.
         clock.begin()
         record["begin_at_utc"], record["begin_at_epoch_s"] = _utc_now(), round(time.time(), 3)
+        record["outcome"] = "understanding"
+        write_record(record_path, record)
         und = record["understanding"]
         brief_event: Optional[Dict[str, Any]] = None
         stream_headers = {**headers, "Content-Type": "application/json", "Accept": "text/event-stream"}
@@ -495,10 +510,15 @@ def run(*, api_base: str, plan_doc: Dict[str, Any], record_path: str, owner: str
         return stop(MAY_EXIST, "unknown",
                     f"Create answered HTTP {code} with no job id. A job MAY have been created and charged: check the "
                     f"owner's library before re-running. Reply: {json.dumps(reply, ensure_ascii=False)[:500]}")
+    except ToldToStop:
+        spent = "the intake's own model calls may have been spent" if record["begin_at_utc"] else "nothing was spent"
+        return stop(NOTHING_CREATED, "told_to_stop", f"The run was told to stop before Create. No job was created; {spent}.")
     except Exception as exc:  # noqa: BLE001 — a crash after Create was sent leaves a job that MAY exist
         code = MAY_EXIST if create_was_sent else NOTHING_CREATED
         return stop(code, "crashed", f"the intake run stopped on {type(exc).__name__}: {exc}"
                     + (": a job MAY exist" if code == MAY_EXIST else ": Create was never sent"))
+    finally:
+        signal.signal(signal.SIGTERM, before)
 
 
 def record_finish(record_path: str, *, exit_code: int, last_status: str, video_expected: bool,

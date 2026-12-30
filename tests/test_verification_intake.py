@@ -91,11 +91,13 @@ class FakeApi:
     ``(method, path, headers, json body)``. ``execute`` is ``(http, body)`` or ``"drop"`` (close with no reply)."""
 
     def __init__(self, *, trial: Optional[Dict[str, Any]] = None, events: Optional[List[Dict[str, Any]]] = None,
-                 understand_http: int = 200, execute: Any = (200, None), understand_takes_s: float = 0.0):
+                 understand_http: int = 200, execute: Any = (200, None), understand_takes_s: float = 0.0,
+                 execute_takes_s: float = 0.0):
         self.trial = FREE_TRIAL if trial is None else trial
         self.events = standard_events() if events is None else events
         self.understand_http = understand_http
         self.understand_takes_s = understand_takes_s
+        self.execute_takes_s = execute_takes_s
         self.execute = execute if execute != (200, None) else (
             200, {"content_id": "job_test_1", "content_type": "podcast", "redirect_url": "/watch/job_test_1"})
         self.requests: List[Tuple[str, str, Dict[str, str], Any]] = []
@@ -145,6 +147,7 @@ class FakeApi:
                         self.wfile.write(piece.encode())
                         self.wfile.flush()
                 elif self.path == vi.EXECUTE_PATH:
+                    time.sleep(api.execute_takes_s)
                     if api.execute == "drop":
                         self.close_connection = True
                         return
@@ -270,6 +273,15 @@ def test_create_is_not_pressed_on_a_brief_the_estimate_does_not_describe(tmp_pat
     assert on_disk["questions"], "a refused brief's questions must still be in the record for the critics"
 
 
+def test_the_record_says_what_was_pasted_and_that_the_music_was_off(tmp_path):
+    doc = plan_doc()
+    sent = json.loads(doc["payload"])
+    sent["understand"]["detail"], sent["execute"]["music"] = "x" * 1234, False
+    with FakeApi() as api:
+        _code, rec = run_against(api, tmp_path / "r.json", plan={**doc, "payload": json.dumps(sent)})
+    assert (rec["asked"]["notes_chars"], rec["asked"]["music_off"]) == (1234, True)
+
+
 def test_a_run_priced_with_the_pictures_presses_create_on_an_invented_story(tmp_path):
     events = [brief_event(visuals_on=True) if e.get("type") == "brief" else e for e in standard_events()]
     with FakeApi(events=events) as api:
@@ -391,6 +403,8 @@ def test_the_plan_prices_the_costlier_shape_and_gates_the_default_at_medium(work
     assert out["est"].startswith("~$") and "intake ~$0.034-0.059" in out["est"]
     assert "as an episode" in out["est"] and "as a short" in out["est"]
     assert out["est_low"] < out["est_high"]
+    pasted = vi.plan(topic=IDEA, duration="0.5", tier="", language="", workers_src=workers_src, notes="x" * 50_000)
+    assert pasted["est_low"] - out["est_low"] == pytest.approx(0.08, abs=0.005)
     low = vi.plan(topic=IDEA, duration="0.5", tier="low", language="", workers_src=workers_src)
     assert low["needs_ack"] is False and low["est_high"] < out["est_high"]
     # An approved run covers an invented story's pictures; one that needs no approval leaves them out, and stops on them.
@@ -549,26 +563,34 @@ def test_the_intake_run_creates_through_the_script_and_the_wait_finishes_its_rec
     assert sent["Authorization"] == "Bearer dummy-test-key"
 
 
-def test_a_script_told_to_stop_during_the_understanding_never_presses_create(harness, workers_src, tmp_path):
+@pytest.mark.parametrize("stopped_at, slow, outcome, exit_code, said", [
+    (vi.UNDERSTAND_PATH, {"understand_takes_s": 2.0}, "told_to_stop", 143, "No job was created"),
+    (vi.EXECUTE_PATH, {"execute_takes_s": 2.0}, "created", 8, "job_test_1 WAS created"),
+])
+def test_a_script_told_to_stop_buys_nothing_new_and_names_what_it_bought(
+        harness, workers_src, tmp_path, stopped_at, slow, outcome, exit_code, said):
     harness.fresh_ack()
-    with FakeApi(understand_takes_s=2.0) as api:
+    with FakeApi(**slow) as api:
         proc = subprocess.Popen(
             ["/bin/bash", str(harness.script), *INTAKE, *FREE_OWNER, "--intake-record", str(tmp_path / "r.json")],
             env=harness.env({"WORKERS_SRC": workers_src, "API_BASE": api.url, **NO_PROXY_ENV}),
             stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
         try:
             deadline = time.time() + 60
-            while f"POST {vi.UNDERSTAND_PATH}" not in api.paths() and time.time() < deadline:
+            while f"POST {stopped_at}" not in api.paths() and time.time() < deadline:
                 time.sleep(0.05)
-            assert f"POST {vi.UNDERSTAND_PATH}" in api.paths(), "the understanding never began"
+            assert f"POST {stopped_at}" in api.paths(), "the run never got there"
             proc.send_signal(signal.SIGTERM)
             _out, err = proc.communicate(timeout=20)
         finally:
             if proc.poll() is None:
                 proc.kill()
         time.sleep(3.0)   # past the understanding's reply: a runner left alive would press Create by now
-        assert f"POST {vi.EXECUTE_PATH}" not in api.paths(), "the piece was bought after the script was stopped"
-    assert proc.returncode == 8 and "Stopped (SIGTERM)" in err
+        bought = f"POST {vi.EXECUTE_PATH}" in api.paths()
+    assert bought == (stopped_at == vi.EXECUTE_PATH), "the piece was bought after the script was stopped"
+    record = json.loads((tmp_path / "r.json").read_text())
+    assert (record["outcome"], proc.returncode) == (outcome, exit_code) and said in err, err[-1500:]
+    assert record["begin_at_utc"] and record["job_id"] == ("job_test_1" if bought else None)
 
 
 def test_a_shorts_wait_does_not_end_when_only_its_audio_is_done(harness, workers_src, tmp_path):

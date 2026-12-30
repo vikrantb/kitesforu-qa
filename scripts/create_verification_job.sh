@@ -62,7 +62,7 @@
 #     brief, so its length is the brief's: say it in the idea ("a 30-second ..."). It is priced at --duration minutes
 #     (default 0.5, a free account's longest) and the quality the person picks (--tier; untouched sends none, which the
 #     api runs as medium, so the default run needs the ACK), and it stops before Create on a brief longer than that
-#     or not a short or an episode. --notes-file <text> is what the person pasted beside the idea, and --no-music their
+#     or not a short or an episode, or one that turns pictures on when they were not priced. --notes-file <text> is what the person pasted beside the idea, and --no-music their
 #     music switch turned off. It also takes --topic --duration --tier --language --wait --intake-record, the owner
 #     flags and --dry-run. A real run needs --intake-record: the file it writes holds the questions asked, the brief
 #     card, the answers sent and the wait of each step, and with --wait the wait to the finished piece. A test_… owner
@@ -136,7 +136,16 @@ on_exit() {
   local rc=$?
   # `|| true`: a failing cleanup must not end the trap (errexit applies inside it) before the `exit 8` below.
   [[ -n "$SLEEP_PID" ]] && { kill "$SLEEP_PID" 2>/dev/null || true; }
-  [[ -n "$RUNNER_PID" ]] && { kill "$RUNNER_PID" 2>/dev/null || true; }
+  if [[ -n "$RUNNER_PID" ]]; then
+    # It stops before Create, or waits for the reply to the Create it sent; its exit code says which.
+    local runner_rc=0
+    kill "$RUNNER_PID" 2>/dev/null || true
+    wait "$RUNNER_PID" 2>/dev/null || runner_rc=$?
+    case "$runner_rc" in
+      0)  JOB_ID=$(record_value 'd["job_id"]') && POST_STATE="created" ;;
+      10) POST_STATE="rejected" ;;
+    esac
+  fi
   [[ -n "$WORKERS_TREE" ]] && { rm -rf "$WORKERS_TREE" || true; }
   [[ -n "$INTAKE_WAIT_BEGAN" ]] && { python3 "$HERE/verification_intake.py" record-finish "--record=$INTAKE_RECORD" \
     "--exit-code=$rc" "--last-status=${LAST_STATUS:-}" "--video-expected=${VIDEO_EXPECTED:-no}" >/dev/null 2>&1 || true; }
