@@ -395,6 +395,13 @@ if [[ -n "$_takes" ]]; then
     exit 1
   fi
 fi
+# ---- A writeup's own flags ask for a writeup ----------------------------------------------------
+# Without --writeup they were dropped and a paid podcast was made instead.
+if [[ -z "$_takes" && " ${GIVEN[*]-} " == *" --writeup-"* ]]; then
+  echo "--writeup-format and --writeup-instructions need --writeup: without it the run makes another thing. Nothing was sent." >&2
+  exit 1
+fi
+
 # ---- --through-intake: what the person left alone is not sent, and a real run leaves its record --------------------
 # The Canvas sends a quality or a language only when the person picked one, so --tier and --language are sent only when
 # given; untouched, the piece runs at the api's default (medium) and is priced and gated there. The piece's length is

@@ -306,6 +306,13 @@ def test_the_doors_and_the_started_phrases_are_the_apis_own():
         assert f'"{doors.id_key}":' in source or f"{doors.id_key}=" in source, doors.id_key
 
 
+@pytest.mark.parametrize("flags", [("--writeup-format", "blog_post"), ("--writeup-instructions", "Keep it short."),
+                                   ("--course", "--on-behalf-of", "user_x", "--writeup-format", "blog_post")])
+def test_a_writeups_own_flag_without_writeup_makes_nothing(harness, flags):
+    out = harness.run("--dry-run", *flags)
+    assert out.returncode == 1 and "need --writeup" in out.stderr
+
+
 def test_a_writeup_carries_the_format_and_the_instructions_given(harness):
     out = harness.run("--writeup", "--dry-run", "--writeup-format", "blog_post", "--writeup-instructions",
                       "Write everything in Hindi (hi-IN).").stdout
