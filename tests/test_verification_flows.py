@@ -306,6 +306,13 @@ def test_the_doors_and_the_started_phrases_are_the_apis_own():
         assert f'"{doors.id_key}":' in source or f"{doors.id_key}=" in source, doors.id_key
 
 
+@pytest.mark.parametrize("flags", [("--writeup-format", "blog_post"), ("--writeup-instructions", "Keep it short."),
+                                   ("--course", "--on-behalf-of", "user_x", "--writeup-format", "blog_post")])
+def test_a_writeups_own_flag_without_writeup_makes_nothing(harness, flags):
+    out = harness.run("--dry-run", *flags)
+    assert out.returncode == 1 and "need --writeup" in out.stderr
+
+
 def test_a_writeup_carries_the_format_and_the_instructions_given(harness):
     out = harness.run("--writeup", "--dry-run", "--writeup-format", "blog_post", "--writeup-instructions",
                       "Write everything in Hindi (hi-IN).").stdout
@@ -765,7 +772,7 @@ def test_every_flow_needs_the_ack_and_says_why(harness, flow_src, flow, reason):
 
 @pytest.mark.parametrize("flow,flag", [
     ("class", ("--tier", "low")), ("class", ("--wait",)), ("class", ("--visuals",)), ("class", ("--format", "drama")),
-    ("writeup", ("--duration", "1.0")), ("writeup", ("--style", "Interview")), ("writeup", ("--language", "fr-FR")),
+    ("writeup", ("--duration", "1.0")), ("writeup", ("--style", "Interview")),
     ("writeup", ("--tier", "low")), ("video-export", ("--topic", "t")), ("video-export", ("--duration", "1.0")),
     ("video-export", ("--wait",)), ("scorm-export", ("--topic", "t")), ("scorm-export", ("--style", "Interview")),
 ])
@@ -813,7 +820,7 @@ def test_an_id_that_is_not_one_path_segment_is_refused(flow, target_id):
 
 
 #: The value flags only the intake takes: tests/test_verification_intake.py pins them.
-INTAKE_VALUE_FLAGS = {"--notes-file", "--intake-record"}
+INTAKE_VALUE_FLAGS = {"--notes-file", "--intake-record", "--first-answer"}
 
 #: The value flags only a writeup takes.
 WRITEUP_VALUE_FLAGS = {"--writeup-format", "--writeup-instructions"}
@@ -828,7 +835,7 @@ VALUE_FLAGS = {
                                       "--on-behalf-of-email")),
     "class": (FLOWS["class"]["args"], ("--topic", "--duration", "--style", "--language", "--on-behalf-of",
                                        "--on-behalf-of-email")),
-    "writeup": (FLOWS["writeup"]["args"], ("--topic", "--writeup-format", "--writeup-instructions", "--on-behalf-of",
+    "writeup": (FLOWS["writeup"]["args"], ("--topic", "--language", "--writeup-format", "--writeup-instructions", "--on-behalf-of",
                                            "--on-behalf-of-email")),
     "video-export": (FLOWS["video-export"]["args"], ("--on-behalf-of", "--on-behalf-of-email")),
     "scorm-export": (FLOWS["scorm-export"]["args"], ("--on-behalf-of", "--on-behalf-of-email")),
@@ -881,6 +888,7 @@ FLAG_IN_BODY = {
               "--style": ("Interview", "style", "Interview"),
               "--language": ("fr-FR", "language", "fr-FR")},
     "writeup": {"--topic": ("binary search trees", "topic", "binary search trees"),
+                "--language": ("hi-IN", "language", "hi-IN"),
                 "--writeup-format": ("blog_post", "formats_requested", ["blog_post"]),
                 "--writeup-instructions": ("Write in Hindi.", "settings", {"custom_instructions": "Write in Hindi."})},
 }

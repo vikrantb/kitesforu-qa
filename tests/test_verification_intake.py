@@ -92,7 +92,8 @@ class FakeApi:
 
     def __init__(self, *, trial: Optional[Dict[str, Any]] = None, events: Optional[List[Dict[str, Any]]] = None,
                  understand_http: int = 200, execute: Any = (200, None), understand_takes_s: float = 0.0,
-                 execute_takes_s: float = 0.0):
+                 execute_takes_s: float = 0.0, answer: Any = (502, {"detail": "not expected"})):
+        self.answer = answer
         self.trial = FREE_TRIAL if trial is None else trial
         self.events = standard_events() if events is None else events
         self.understand_http = understand_http
@@ -146,6 +147,8 @@ class FakeApi:
                     for piece in (text[:7], text[7:len(text) // 2], text[len(text) // 2:]):
                         self.wfile.write(piece.encode())
                         self.wfile.flush()
+                elif self.path == vi.ANSWER_PATH:
+                    self._json(*api.answer)
                 elif self.path == vi.EXECUTE_PATH:
                     time.sleep(api.execute_takes_s)
                     if api.execute == "drop":
@@ -203,7 +206,7 @@ def _local_server_bypasses_proxies(monkeypatch):
 
 #: The record's shape, pinned: the critics read these keys.
 RECORD_KEYS = {"record", "api_base", "owner", "asked", "begin_at_utc", "begin_at_epoch_s", "understanding", "card",
-               "questions", "answers_sent", "answer_call", "execute", "outcome", "why", "job_id", "waits_s", "finished"}
+               "questions", "answers_sent", "answer_call", "brief_after_the_answer", "execute", "outcome", "why", "job_id", "waits_s", "finished"}
 WAIT_KEYS = {"to_first_progress", "to_brief", "to_material", "intake", "execute", "begin_to_created",
              "begin_to_finished"}
 CARD_KEYS = {"session_id", "product", "title", "brief", "settings", "material", "contested"}
@@ -242,6 +245,34 @@ def test_the_run_records_the_questions_the_card_the_answers_and_every_wait(tmp_p
     assert 0 <= w["to_first_progress"] <= w["to_brief"] <= w["to_material"] <= w["intake"] <= w["begin_to_created"]
     assert w["execute"] is not None and w["begin_to_finished"] is None and on_disk["finished"] is None
     assert isinstance(on_disk["begin_at_epoch_s"], float)
+
+
+def _answering_plan() -> Dict[str, Any]:
+    doc = plan_doc()
+    return {**doc, "payload": json.dumps({**json.loads(doc["payload"]), "first_answer": "My neighbour, who bakes."})}
+
+
+def test_the_first_question_is_answered_before_create(tmp_path):
+    folded = {"session_id": "ses_synthetic_1", "product": "short", "brief": {**brief_event()["brief"], "title": "For a baker"}}
+    with FakeApi(answer=(200, folded)) as api:
+        code, rec = run_against(api, tmp_path / "r.json", plan=_answering_plan())
+    assert code == vi.CREATED, rec["_said"]
+    assert api.paths()[1:] == [f"POST {vi.UNDERSTAND_PATH}", f"POST {vi.ANSWER_PATH}", f"POST {vi.EXECUTE_PATH}"]
+    asked = rec["questions"][0]["id"]
+    assert api.requests[2][3] == {"session_id": "ses_synthetic_1", "answer_words": {asked: "My neighbour, who bakes."}}
+    assert rec["answers_sent"] == {asked: "My neighbour, who bakes."}
+    assert rec["brief_after_the_answer"]["title"] == "For a baker"
+
+
+@pytest.mark.parametrize("answer, outcome", [
+    ((502, {"detail": "not folded"}), "answer_refused"),
+    ((200, {"product": "short", "brief": {**brief_event()["brief"], "length_minutes": 3}}), "refused_before_create"),
+])
+def test_create_is_not_pressed_when_the_answer_fails_or_makes_the_piece_longer(tmp_path, answer, outcome):
+    with FakeApi(answer=answer) as api:
+        code, rec = run_against(api, tmp_path / "r.json", plan=_answering_plan())
+    assert code == vi.NOTHING_CREATED and rec["outcome"] == outcome
+    assert f"POST {vi.EXECUTE_PATH}" not in api.paths()
 
 
 def test_the_run_sends_the_owner_and_the_key_on_every_request(tmp_path):
@@ -472,15 +503,16 @@ def test_the_notes_and_the_music_switch_reach_the_requests(harness, workers_src,
     notes = tmp_path / "notes.txt"
     notes.write_text("The harbour bell rang 41 times.", encoding="utf-8")
     env = {"WORKERS_SRC": workers_src}
-    r = harness.run(*INTAKE, "--notes-file", str(notes), "--no-music", "--dry-run", env=env)
+    r = harness.run(*INTAKE, "--notes-file", str(notes), "--no-music", "--first-answer", "A baker", "--dry-run", env=env)
     assert r.returncode == 0, r.stderr
     sent = json.loads(r.stdout)
+    assert sent["first_answer"] == "A baker"
     assert sent["understand"]["detail"] == "The harbour bell rang 41 times." and sent["execute"]["music"] is False
     untouched = json.loads(harness.run(*INTAKE, "--dry-run", env=env).stdout)
     assert "detail" not in untouched["understand"] and "music" not in untouched["execute"]
 
 
-@pytest.mark.parametrize("flag", [("--notes-file", "x.txt"), ("--no-music",)])
+@pytest.mark.parametrize("flag", [("--notes-file", "x.txt"), ("--no-music",), ("--first-answer", "me")])
 def test_the_notes_and_the_music_switch_are_refused_without_the_intake(harness, flag):
     r = harness.run(*flag, "--dry-run")
     assert r.returncode == 1 and "add --through-intake" in r.stderr, r.stderr
@@ -660,6 +692,7 @@ def test_every_key_the_run_sends_is_one_the_api_declares():
     assert f'"{vi.UNDERSTAND_PATH}"' in understand and f'"{vi.ANSWER_PATH}"' in understand
     assert f'"{vi.EXECUTE_PATH}"' in execute
     assert set(vi.understand_body(IDEA, "notes")) <= _model_fields(understand, "UnderstandRequest")
+    assert set(vi.answer_body("s", [{"id": "q"}], "me")) <= _model_fields(understand, "AnswerRequest")
     assert set(vi.execute_body("s", tier="low", language="hi-IN", no_music=True)) <= _model_fields(execute, "ExecuteRequest")
     users = _origin_main(API_REPO, "src/api/routes/users.py")
     assert f'"{vi.TRIAL_PATH}"' in users and "exhausted" in _model_fields(users, "FreeTrialStatusResponse")

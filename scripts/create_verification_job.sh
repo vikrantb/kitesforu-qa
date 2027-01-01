@@ -37,7 +37,7 @@
 #     calls from their measurements and the code's caps; the cover's calls are NOT priced, so it needs the ACK. Like
 #     --course, it refuses any owner but a user_… id: the orchestrator creates each lesson on the owner's behalf.
 #   ./create_verification_job.sh --writeup                    # the smallest WRITEUP (POST /v1/writeups, one format,
-#     linkedin_post), then POST /v1/writeups/<id>/generate. It takes --topic, --writeup-format, --writeup-instructions, the owner flags and --dry-run. It runs
+#     linkedin_post), then POST /v1/writeups/<id>/generate. It takes --topic, --language, --writeup-format, --writeup-instructions, the owner flags and --dry-run. It runs
 #     at medium, its research and generate calls are priced from the booked writeups, and the cover's calls are NOT,
 #     so it needs the ACK. --class refuses a --topic under 3 characters, and --writeup one under 3 once its spaces
 #     are stripped, as their first workers count them.
@@ -62,7 +62,7 @@
 #     brief, so its length is the brief's: say it in the idea ("a 30-second ..."). It is priced at --duration minutes
 #     (default 0.5, a free account's longest) and the quality the person picks (--tier; untouched sends none, which the
 #     api runs as medium, so the default run needs the ACK), and it stops before Create on a brief longer than that
-#     or not a short or an episode, or one that turns pictures on when they were not priced. --notes-file <text> is what the person pasted beside the idea, and --no-music their
+#     or not a short or an episode, or one that turns pictures on when they were not priced. --notes-file <text> is what the person pasted beside the idea, --first-answer "<words>" their own words for the first question, and --no-music their
 #     music switch turned off. It also takes --topic --duration --tier --language --wait --intake-record, the owner
 #     flags and --dry-run. A real run needs --intake-record: the file it writes holds the questions asked, the brief
 #     card, the answers sent and the wait of each step, and with --wait the wait to the finished piece. A test_… owner
@@ -130,6 +130,7 @@ RUNNER_PID=""
 INTAKE_RECORD=""
 NOTES_FILE=""
 NO_MUSIC=""
+FIRST_ANSWER=""
 INTAKE_WAIT_BEGAN=""
 finish() { EXPLAINED="true"; exit "$1"; }
 on_exit() {
@@ -204,7 +205,7 @@ LANGUAGE="en-US"    # --language <bcp47>: the SPOKEN language. Was hardcoded to 
 FORMAT=""           # optional API format (drama|panel|...) — forces multi-speaker casting at T3 cost
 SHORT="false"       # --short: born-short vertical Social Short (short_video: true)
 WRITEUP_FORMAT=""   # --writeup-format <name>: a writeup in another format than the smallest (blog_post, study_notes…)
-WRITEUP_INSTRUCTIONS=""  # --writeup-instructions <text>: said to the writeup's writer. Its request has no language field: ask here
+WRITEUP_INSTRUCTIONS=""  # --writeup-instructions <text>: said to the writeup's writer
 SOURCE_WRITEUP=""   # --source-writeup <wrt_id>: simulate a writeup→podcast CONVERSION so the
                     # visuals path can ADOPT that writeup's already-authored grounded figures
                     # (C3-4). Needs a writeup that HAS figures — check
@@ -296,6 +297,7 @@ while [[ $# -gt 0 ]]; do
     --course)   set_mode course --course; shift ;;
     --through-intake) set_mode intake --through-intake; shift ;;
     --notes-file) require_value "$@"; NOTES_FILE="$2"; shift 2 ;;  # text pasted beside the idea (--through-intake)
+    --first-answer) require_value "$@"; FIRST_ANSWER="$2"; shift 2 ;;  # the person's own words for the first question
     --no-music) NO_MUSIC=true; shift ;;  # the person turned music off (--through-intake)
     --intake-record) require_value "$@"; INTAKE_RECORD="$2"; shift 2 ;;  # where a --through-intake run writes its record
     --class)    set_mode class --class; shift ;;
@@ -373,14 +375,14 @@ _takes=""
 case "$MODE" in
   class)        _takes="--class --topic --duration --style --language"
                 _carries="the topic, the lesson duration, the style, the language and the owner" ;;
-  writeup)      _takes="--writeup --topic --writeup-format --writeup-instructions"
-                _carries="the topic, the format and the instructions given, and the owner" ;;
+  writeup)      _takes="--writeup --topic --language --writeup-format --writeup-instructions"
+                _carries="the topic, the language, the format and the instructions given, and the owner" ;;
   video-export) _takes="--course-video-export"
                 _carries="the course id and the owner" ;;
   scorm-export) _takes="--scorm-export"
                 _carries="the class id and the owner" ;;
-  intake)       _takes="--through-intake --topic --notes-file --no-music --duration --tier --language --wait --intake-record"
-                _carries="the idea and its notes, the music choice, the longest length priced, the quality and language the person picks, and the owner" ;;
+  intake)       _takes="--through-intake --topic --notes-file --no-music --first-answer --duration --tier --language --wait --intake-record"
+                _carries="the idea and its notes, the music choice, the first answer, the longest length priced, the quality and language the person picks, and the owner" ;;
 esac
 if [[ -n "$_takes" ]]; then
   _takes="$_takes --on-behalf-of --on-behalf-of-email --dry-run"
@@ -395,12 +397,22 @@ if [[ -n "$_takes" ]]; then
     exit 1
   fi
 fi
+# ---- A writeup's own flags ask for a writeup ----------------------------------------------------
+# Without --writeup they were dropped and a paid podcast was made instead.
+if [[ -z "$_takes" && " ${GIVEN[*]-} " == *" --writeup-"* ]]; then
+  echo "--writeup-format and --writeup-instructions need --writeup: without it the run makes another thing. Nothing was sent." >&2
+  exit 1
+fi
+
 # ---- --through-intake: what the person left alone is not sent, and a real run leaves its record --------------------
 # The Canvas sends a quality or a language only when the person picked one, so --tier and --language are sent only when
 # given; untouched, the piece runs at the api's default (medium) and is priced and gated there. The piece's length is
 # the brief's, not a field: --duration is the longest the run prices and will Create, a free account's 0.5 by default.
 INTAKE_TIER=""
 INTAKE_LANGUAGE=""
+# A writeup with no language picked follows its topic, so --language is sent only when given there too.
+WRITEUP_LANGUAGE=""
+[[ "$MODE" == "writeup" && " ${GIVEN[*]-} " == *" --language "* ]] && WRITEUP_LANGUAGE="$LANGUAGE"
 if [[ "$MODE" == "intake" ]]; then
   [[ " ${GIVEN[*]} " == *" --duration "* ]] || DURATION="0.5"
   [[ " ${GIVEN[*]} " == *" --tier "* ]] && INTAKE_TIER="$TIER"
@@ -413,8 +425,8 @@ if [[ "$MODE" == "intake" ]]; then
 elif [[ -n "$INTAKE_RECORD" ]]; then
   echo "--intake-record is the record of a --through-intake run, and this run has no intake. Nothing was sent." >&2
   exit 1
-elif [[ -n "$NOTES_FILE" || "$NO_MUSIC" == "true" ]]; then
-  echo "--notes-file and --no-music are choices of the intake: add --through-intake. Nothing was sent." >&2
+elif [[ -n "$NOTES_FILE" || -n "$FIRST_ANSWER" || "$NO_MUSIC" == "true" ]]; then
+  echo "--notes-file, --first-answer and --no-music are choices of the intake: add --through-intake. Nothing was sent." >&2
   exit 1
 fi
 # The class orchestrator creates each lesson as --course's creates each episode: SERVICE_API_KEY and X-On-Behalf-Of
@@ -522,13 +534,14 @@ if [[ "$MODE" == "course" ]]; then
     || { echo "Refusing: the course request could not be built and priced (reason above). Nothing was sent." >&2; exit 1; }
 elif [[ "$MODE" == "intake" ]]; then
   PLAN=$("$PLAN_PY" "$HERE/verification_intake.py" plan "--topic=$TOPIC" "--duration=$DURATION" \
-    "--tier=$INTAKE_TIER" "--language=$INTAKE_LANGUAGE" "--notes-file=$NOTES_FILE" ${NO_MUSIC:+--no-music} \
+    "--tier=$INTAKE_TIER" "--language=$INTAKE_LANGUAGE" "--notes-file=$NOTES_FILE" ${NO_MUSIC:+--no-music} "--first-answer=$FIRST_ANSWER" \
     "--workers-src=$WORKERS_SRC_FOR_PLAN" "--catalog-label=$CATALOG_LABEL") \
     || { echo "Refusing: the intake run could not be planned and priced (reason above). Nothing was sent." >&2; exit 1; }
 elif [[ -n "$FLOW" ]]; then
   PLAN=$("$PLAN_PY" "$HERE/verification_flows.py" plan "--flow=$FLOW" \
     "--topic=$TOPIC" "--duration=$DURATION" "--style=$STYLE" "--language=$LANGUAGE" "--target-id=$TARGET_ID" \
     "--writeup-format=$WRITEUP_FORMAT" "--writeup-instructions=$WRITEUP_INSTRUCTIONS" \
+    "--writeup-language=$WRITEUP_LANGUAGE" \
     "--workers-src=$WORKERS_SRC_FOR_PLAN" "--catalog-label=$CATALOG_LABEL") \
     || { echo "Refusing: the $MODE_FLAG request could not be built and priced (reason above). Nothing was sent." >&2; exit 1; }
 else
@@ -598,8 +611,8 @@ if [[ "$DRY_RUN" != "true" && -z "${TEST_API_KEY:-}" ]]; then
     || { echo "TEST_API_KEY not in env and Secret Manager fetch failed" >&2; exit 1; }
 fi
 
-# Born-short routing is a QUERY PARAM (crud.py: `?short_video=true`, P0d). The api always honours it: a
-# duration above the 2-minute short band is clamped into it (podcast_services.clamp_duration_for_short_video).
+# Born-short routing is a QUERY PARAM (crud.py: `?short_video=true`, P0d). The api keeps
+# the length sent, up to 10 minutes, and refuses a longer one with a 422.
 POST_URL="$API_BASE/v1/podcasts"
 [[ "$SHORT" == "true" ]] && POST_URL="${POST_URL}?short_video=true"
 # What the POST creates, the reply key that names it, and the route its status is read on.

@@ -296,11 +296,13 @@ def booked_tokens(booked_usd: float, *, usd_in_per_million: float = MEASURED_ON.
     return round(booked_usd * 1_000_000 / usd_in_per_million)
 
 
-def build_writeup_body(*, topic: str, writeup_format: str = "", instructions: str = "") -> Dict[str, Any]:
-    """The ``POST /v1/writeups`` body: the topic and one format, both declared ``CreateWriteupRequest`` fields.
-    A writeup's request has no language field: the api asks its writer for one in ``settings.custom_instructions``
-    (``resolvers.language_instruction``), and a run does the same."""
+def build_writeup_body(*, topic: str, writeup_format: str = "", instructions: str = "",
+                       language: str = "") -> Dict[str, Any]:
+    """The ``POST /v1/writeups`` body: the topic, one format, then the language and the instructions when given. With no
+    language the writeup follows its topic (``CreateWriteupInALanguageRequest``)."""
     body: Dict[str, Any] = {"topic": topic, "formats_requested": [writeup_format or WRITEUP_FORMAT]}
+    if language:
+        body["language"] = language
     return {**body, "settings": {"custom_instructions": instructions}} if instructions else body
 
 
@@ -398,7 +400,8 @@ def scorm_estimate() -> vj.Estimate:
 # ---------------------------------------------------------------------------------------------
 
 def plan(flow: str, *, topic: str, duration: str, style: str, language: str, target_id: str,
-         workers_src: str, catalog_label: str, writeup_format: str = "", writeup_instructions: str = "") -> Dict[str, Any]:
+         workers_src: str, catalog_label: str, writeup_format: str = "", writeup_instructions: str = "",
+         writeup_language: str = "") -> Dict[str, Any]:
     """The flow's plan in the shape ``verification_job.py plan`` emits, plus its doors. As there, the estimate and
     the ACK decision read the serialized payload, the same string curl sends, never the dict it came from."""
     if flow in _FIRST_STAGE:
@@ -413,7 +416,7 @@ def plan(flow: str, *, topic: str, duration: str, style: str, language: str, tar
                    f"{class_quiz_calls(sent)} quizzes")
     elif flow == "writeup":
         payload = json.dumps(build_writeup_body(topic=topic, writeup_format=writeup_format,
-                                                instructions=writeup_instructions))
+                                                instructions=writeup_instructions, language=writeup_language))
         sent = json.loads(payload)
         est = writeup_estimate(sent)
         needs_ack, reason = True, f"tier={WRITEUP_TIER} {UNPRICED_REASON} "
@@ -516,6 +519,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         p.add_argument(name, required=True)
     p.add_argument("--writeup-instructions", default="", help="what the writeup's writer is told besides the topic")
     p.add_argument("--writeup-format", default="", help="a writeup's one format, when it is not the smallest")
+    p.add_argument("--writeup-language", default="", help="the language a writeup is asked for in, when one is picked")
     p.add_argument("--target-id", default="", help="the course or class an export acts on")
     p.add_argument("--workers-src", default="")
     p.add_argument("--catalog-label", default="")
@@ -531,6 +535,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             out = plan(args.flow, topic=args.topic, duration=args.duration, style=args.style,
                        language=args.language, target_id=args.target_id, workers_src=args.workers_src,
                        writeup_format=args.writeup_format, writeup_instructions=args.writeup_instructions,
+                       writeup_language=args.writeup_language,
                        catalog_label=args.catalog_label)
         except (vj.PricingUnavailable, ValueError) as exc:
             print(f"cannot plan this {args.flow}: {exc}", file=sys.stderr)
