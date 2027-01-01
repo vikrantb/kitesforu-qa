@@ -820,7 +820,7 @@ def test_an_id_that_is_not_one_path_segment_is_refused(flow, target_id):
 
 
 #: The value flags only the intake takes: tests/test_verification_intake.py pins them.
-INTAKE_VALUE_FLAGS = {"--notes-file", "--intake-record"}
+INTAKE_VALUE_FLAGS = {"--notes-file", "--intake-record", "--first-answer"}
 
 #: The value flags only a writeup takes.
 WRITEUP_VALUE_FLAGS = {"--writeup-format", "--writeup-instructions"}
