@@ -204,7 +204,7 @@ def piece_estimate(workers_src: str, body: Dict[str, Any], *, visuals_body: Opti
 
 
 def plan(*, topic: str, duration: str, tier: str, language: str, workers_src: str,
-         catalog_label: str = "", notes: str = "", no_music: bool = False) -> Dict[str, Any]:
+         catalog_label: str = "", notes: str = "", no_music: bool = False, first_answer: str = "") -> Dict[str, Any]:
     """The requests of one intake run, its estimate and its ACK decision, as the shell reads them."""
     if not topic.strip():
         raise ValueError("--topic is the idea the person types, and it is empty")
@@ -216,6 +216,7 @@ def plan(*, topic: str, duration: str, tier: str, language: str, workers_src: st
     if tier and tier not in PICKED_TIERS:
         raise ValueError(f"--tier {tier} is not one of {', '.join(PICKED_TIERS)}")
     payload = json.dumps({"understand": understand_body(topic, notes),
+                          **({"first_answer": first_answer.strip()} if first_answer.strip() else {}),
                           "execute": execute_body(SESSION_PLACEHOLDER, tier=tier, language=language,
                                                   no_music=no_music)})
     body = priced_body(tier=tier, duration=longest)
@@ -229,7 +230,9 @@ def plan(*, topic: str, duration: str, tier: str, language: str, workers_src: st
     if detail and catalog_label:
         detail.insert(0, f"priced from {catalog_label}")
     steps = [
-        "then no answer: the person keeps every recommended option, so no POST {api}" + ANSWER_PATH + " is made",
+        ("then POST {api}" + ANSWER_PATH + "   (the first question, answered in the person's own words)"
+         if first_answer.strip() else
+         "then no answer: the person keeps every recommended option, so no POST {api}" + ANSWER_PATH + " is made"),
         "then POST {api}" + EXECUTE_PATH + f"   (the brief's session; the run stops before it when the brief is not "
         f"a short or an episode, or states no length or one over {longest:g} min"
         + ("" if needs_ack else ", or turns its pictures on, which this estimate leaves out") + ")",
@@ -283,6 +286,7 @@ def new_record(*, plan_doc: Dict[str, Any], owner: str, api_base: str) -> Dict[s
         "questions": [],
         "answers_sent": {},
         "answer_call": "none: the person keeps every recommended option, and the Canvas folds nothing then",
+        "brief_after_the_answer": None,
         "execute": {"body": None, "http": None, "reply": None, "took_s": None},
         "outcome": "not_started",
         "why": "",
@@ -315,6 +319,14 @@ def kept_questions(brief: Dict[str, Any]) -> List[Dict[str, Any]]:
                                  "is_recommended": bool(o.get("is_recommended"))} for o in options],
                     "kept": kept})
     return out
+
+
+def answer_body(session_id: str, questions: Sequence[Dict[str, Any]], words: str) -> Dict[str, Any]:
+    """The ``POST /v1/create/understand/answer`` body for a person who answers the first question in their own words, or
+    an empty one when the brief asked nothing."""
+    if not questions:
+        return {}
+    return {"session_id": session_id, "answer_words": {str(questions[0]["id"]): words}}
 
 
 def refusal_before_create(event: Dict[str, Any], longest: float, *, visuals_priced: bool) -> str:
@@ -469,13 +481,37 @@ def run(*, api_base: str, plan_doc: Dict[str, Any], record_path: str, owner: str
                         f"the intake wrote no brief ({json.dumps(why, ensure_ascii=False)[:300]}). No job was "
                         "created; the intake's own model calls were spent.")
 
-        # 3. The person keeps every recommendation (no fold call) and presses Create, unless the run must not.
+        # 3. The person answers the first question, or keeps every recommendation (no fold call).
+        session_id = str(brief_event.get("session_id") or "")
+        words = sent.get("first_answer") or ""
+        reply_to_send = answer_body(session_id, record["questions"], words) if words else {}
+        if reply_to_send:
+            try:
+                with _request(api_base + ANSWER_PATH, headers={**headers, "Content-Type": "application/json"},
+                              body=reply_to_send, timeout=STREAM_SILENCE_S) as resp:
+                    folded = _reply_json(resp.read())
+            except urllib.error.HTTPError as exc:
+                folded = {"http": exc.code, "message": exc.read().decode("utf-8", "replace")[:300]}
+            except (urllib.error.URLError, OSError) as exc:
+                folded = {"transport": f"{type(exc).__name__}: {exc}"[:300]}
+            record["answers_sent"] = reply_to_send["answer_words"]
+            if not (isinstance(folded, dict) and isinstance(folded.get("brief"), dict)):
+                record["answer_call"] = "failed"
+                return stop(NOTHING_CREATED, "answer_refused",
+                            f"the api did not take the answer ({json.dumps(folded, ensure_ascii=False)[:300]}). No job "
+                            "was created; the intake's own model calls were spent.")
+            record["answer_call"] = f"answered in {round((clock.since_begin() or 0.0) - und['ended_at_s'], 1)} s"
+            record["brief_after_the_answer"] = folded["brief"]
+            brief_event = {**brief_event, **{k: folded[k] for k in ("product", "brief", "intake_fields") if folded.get(k)}}
+        elif words:
+            record["answer_call"] = "none: the brief asked no question"
+
+        # 4. Create, unless the run must not.
         refusal = refusal_before_create(brief_event, longest, visuals_priced=plan_doc["visuals_priced"])
         if refusal:
             return stop(NOTHING_CREATED, "refused_before_create",
                         f"Create was not pressed: {refusal}. No job was created; the intake's own model calls were "
                         "spent.")
-        session_id = str(brief_event.get("session_id") or "")
         if not session_id:
             return stop(NOTHING_CREATED, "refused_before_create",
                         "Create was not pressed: the brief named no session. No job was created; the intake's own "
@@ -560,6 +596,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     p.add_argument("--language", default="", help="the language the person picked; empty: untouched")
     p.add_argument("--notes-file", default="", help="the text the person pasted beside the idea")
     p.add_argument("--no-music", action="store_true", help="the person turned music off")
+    p.add_argument("--first-answer", default="", help="the person's own words for the first question; empty: none answered")
     p.add_argument("--workers-src", default="")
     p.add_argument("--catalog-label", default="")
 
@@ -582,6 +619,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         try:
             out = plan(topic=args.topic, duration=args.duration, tier=args.tier, language=args.language,
                        workers_src=args.workers_src, catalog_label=args.catalog_label, no_music=args.no_music,
+                       first_answer=args.first_answer,
                        notes=Path(args.notes_file).read_text(encoding="utf-8") if args.notes_file else "")
         except (vj.PricingUnavailable, ValueError, OSError) as exc:
             print(f"cannot plan this intake run: {exc}", file=sys.stderr)
